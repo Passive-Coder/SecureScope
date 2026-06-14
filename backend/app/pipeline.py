@@ -22,7 +22,7 @@ import httpx
 
 from . import osv as osv_client
 from .config import ScopeConfig, load_config, path_is_ignored
-from .entropy import high_entropy_tokens
+from .entropy import high_entropy_tokens, shannon_entropy
 from .models import (
     Finding,
     ProjectProfile as ApiProjectProfile,
@@ -209,6 +209,71 @@ SECRET_ASSIGNMENT_RE = re.compile(
     """
 )
 SQL_KEYWORD_RE = re.compile(r"\b(select|insert|update|delete|where|from)\b", re.I)
+
+# A secret-looking variable name that *also* contains one of these descriptor
+# words almost always holds metadata about a credential (a header name, an
+# error message, a default/type label) rather than the credential itself.
+# Used to suppress generic-secret and entropy false positives.
+NON_SECRET_NAME_HINTS = (
+    "name",
+    "header",
+    "field",
+    "label",
+    "title",
+    "type",
+    "prefix",
+    "suffix",
+    "url",
+    "uri",
+    "endpoint",
+    "path",
+    "example",
+    "default",
+    "description",
+    "hint",
+    "format",
+    "pattern",
+    "regex",
+    "length",
+    "help",
+    "text",
+    "message",
+    "error",
+    "placeholder",
+    "enabled",
+    "required",
+    "expiry",
+    "ttl",
+    "count",
+    "comment",
+    "schema",
+)
+
+# Key names whose high-entropy values are integrity digests or identifiers
+# (npm "integrity", git commit SHAs, content hashes, build/bundle ids), not
+# secrets. Used to skip entropy-based detection on those lines.
+NON_SECRET_VALUE_HINTS = (
+    "integrity",
+    "checksum",
+    "hash",
+    "sha1",
+    "sha256",
+    "sha384",
+    "sha512",
+    "sha-",
+    "md5",
+    "digest",
+    "etag",
+    "fingerprint",
+    "commit",
+    "revision",
+    "build",
+    "bundle",
+    "chunk",
+    "asset",
+    "uuid",
+    "guid",
+)
 
 
 def _run(command: list[str], cwd: Path | None = None, timeout: int = 120) -> str:
@@ -932,6 +997,47 @@ def _looks_like_placeholder(value: str, line: str) -> bool:
     return any(token in lowered for token in placeholders)
 
 
+def _name_is_non_secret(name: str) -> bool:
+    """True when a secret-ish variable name is actually holding metadata.
+
+    e.g. ``api_key_header_name``, ``token_error_message``, ``default_token_type``
+    match the secret-name regex but never hold the credential itself.
+    """
+    lowered = name.lower()
+    return any(hint in lowered for hint in NON_SECRET_NAME_HINTS)
+
+
+def _looks_like_secret_value(value: str) -> bool:
+    """True when a literal value is plausibly a real credential.
+
+    Real tokens, keys, and passwords are single contiguous strings with some
+    character diversity. English phrases (help text, error messages) and
+    low-entropy words are almost always non-secrets sitting next to a
+    secret-ish name, so they are rejected here.
+    """
+    if not value or any(char.isspace() for char in value):
+        return False
+    if len(value) < 8:
+        return False
+    return shannon_entropy(value) >= 2.5
+
+
+def _entropy_line_is_noise(line: str) -> bool:
+    """True when a high-entropy line is a known non-secret (hash/digest/id).
+
+    Looks at the identifier to the left of the first ``:`` or ``=`` and matches
+    it against integrity/checksum/commit/build-style key names whose values are
+    digests or identifiers rather than credentials.
+    """
+    head = re.split(r"[:=]", line, maxsplit=1)[0]
+    key = head.strip().strip("\"'").lower()
+    if not key:
+        return False
+    return any(
+        hint in key for hint in NON_SECRET_VALUE_HINTS
+    ) or _name_is_non_secret(key)
+
+
 def _is_comment(line: str) -> bool:
     stripped = line.strip()
     return stripped.startswith(("#", "//", "/*", "*"))
@@ -1343,12 +1449,17 @@ def _source_findings(
             lowered = line.lower()
 
             # Named secret assignment (regex) with placeholder filtering. Skip
-            # lines a more specific provider rule already flagged as a secret.
+            # lines a more specific provider rule already flagged as a secret,
+            # variable names that only describe a credential (header/message/
+            # type labels), and values that do not look like real secrets
+            # (English phrases, low-entropy words).
             assignment = SECRET_ASSIGNMENT_RE.search(line)
             if (
                 assignment
                 and index not in secret_lines
                 and not _looks_like_placeholder(assignment.group("value"), line)
+                and not _name_is_non_secret(assignment.group("name"))
+                and _looks_like_secret_value(assignment.group("value"))
             ):
                 name = assignment.group("name")
                 value = assignment.group("value")
@@ -1379,12 +1490,15 @@ def _source_findings(
                 )
 
             # Shannon-entropy secret detection (Stage 02: entropy >= threshold).
+            # Skip lines whose key names an integrity digest, content hash, or
+            # identifier - those carry high-entropy values that are not secrets.
             if (
                 not is_lockfile
                 and index not in secret_lines
                 and ("=" in line or ":" in line)
                 and "://" not in line
                 and ("\"" in line or "'" in line)
+                and not _entropy_line_is_noise(line)
             ):
                 for token, entropy in high_entropy_tokens(line, entropy_threshold):
                     if _looks_like_placeholder(token, line):
@@ -1462,9 +1576,13 @@ def _source_findings(
                 or "child_process.exec" in lowered
                 or " exec(" in lowered
             )
+            # A bare "+" is only a taint signal when it concatenates a string
+            # literal (building a command). "+" between numbers (e.g.
+            # timeout=base + 5) is arithmetic, not command injection.
+            string_concat = " + " in line and ('"' in line or "'" in line)
             if command_sink and (
                 "shell=true" in lowered
-                or " + " in line
+                or string_concat
                 or "req." in lowered
                 or "request." in lowered
                 or "${" in line

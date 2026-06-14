@@ -12,7 +12,6 @@ import re
 
 # Tokens worth scoring: long base64/hex-ish strings.
 _TOKEN_RE = re.compile(r"[A-Za-z0-9+/=_\-]{20,}")
-_HEX_RE = re.compile(r"^[A-Fa-f0-9]{32,}$")
 
 DEFAULT_THRESHOLD = 4.5
 
@@ -38,15 +37,17 @@ def high_entropy_tokens(
     """Find candidate high-entropy secrets on a single line.
 
     Returns ``(token, entropy)`` pairs whose entropy meets the threshold.
-    Hex digests (>= 32 chars) are accepted at a slightly lower bar because
-    their alphabet caps entropy near 4.0 bits/char.
+
+    Pure hex tokens are *not* given a lowered bar: a single-case hex alphabet
+    caps Shannon entropy near 4.0 bits/char, so git SHAs, sha256/sha512
+    digests, and other content hashes never reach the 4.5 threshold. Treating
+    them as secrets produced constant false positives on integrity digests, so
+    only genuinely high-entropy (mixed-alphabet) tokens are returned.
     """
     found: list[tuple[str, float]] = []
     for match in _TOKEN_RE.finditer(line):
         token = match.group(0)
         entropy = shannon_entropy(token)
         if entropy >= threshold:
-            found.append((token, round(entropy, 2)))
-        elif _HEX_RE.match(token) and entropy >= 3.5 and len(token) >= 40:
             found.append((token, round(entropy, 2)))
     return found

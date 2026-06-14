@@ -7,7 +7,7 @@
 # Multi-condition taint, CORS, and JWT rules live in the analysis engine code
 # because they need cross-line and structural context. Every rule_id below is
 # stable and surfaces in SARIF, the API, and the dashboard.
-version: "v19"
+version: "v20"
 
 dependency_rules:
   - rule_id: SS-SCA-PY-DJANGO-001
@@ -230,6 +230,7 @@ pattern_rules:
     cwe: CWE-295
     confidence: high
     validated: true
+    skip_comments: true
     any_substring: ["verify=false", "rejectunauthorized: false"]
     description: Disabling TLS verification allows man-in-the-middle interception of protected traffic.
     remediation_summary: Remove the TLS bypass and trust only configured CAs.
@@ -240,6 +241,7 @@ pattern_rules:
     cwe: CWE-489
     confidence: medium
     validated: true
+    skip_comments: true
     regex: "\\bdebug\\s*[:=]\\s*true\\b"
     description: >-
       Debug mode can expose stack traces, environment values, or interactive
@@ -251,8 +253,10 @@ pattern_rules:
     severity: low
     cwe: CWE-327
     confidence: medium
+    skip_comments: true
     languages: [py, js, ts, tsx, jsx]
     any_substring: ["md5(", "sha1("]
+    none_substring: ["usedforsecurity=false"]
     description: MD5 and SHA-1 are unsuitable for security-sensitive integrity, password, or signature workflows.
     remediation_summary: Use SHA-256 or a password hashing function such as Argon2, bcrypt, or scrypt.
     remediation_diff: "- hashlib.md5(value)\n+ hashlib.sha256(value)"
