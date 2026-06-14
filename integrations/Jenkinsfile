@@ -1,0 +1,34 @@
+// SecureScope Jenkins shared-library / pipeline snippet (Stage 07 integration).
+//
+// Drop this into a Jenkinsfile, or vendor `securescopeScan()` into a shared
+// library under vars/. It runs the scanner container, archives the SARIF
+// report, and fails the build when the severity gate trips.
+
+pipeline {
+    agent any
+    environment {
+        SECURESCOPE_FAIL_ON = 'high'
+    }
+    stages {
+        stage('SecureScope') {
+            steps {
+                script {
+                    securescopeScan(failOn: env.SECURESCOPE_FAIL_ON)
+                }
+            }
+        }
+    }
+    post {
+        always {
+            archiveArtifacts artifacts: 'securescope.sarif', allowEmptyArchive: true
+        }
+    }
+}
+
+// vars/securescopeScan.groovy
+def call(Map config = [:]) {
+    def failOn = config.failOn ?: 'high'
+    docker.image('ghcr.io/passive-coder/securescope-action:latest').inside('--entrypoint=') {
+        sh "securescope scan ${env.WORKSPACE} --fail-on ${failOn} --format table --output securescope.sarif"
+    }
+}

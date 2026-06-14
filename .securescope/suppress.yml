@@ -1,0 +1,12 @@
+# Stage 04 suppressions for this repository.
+#
+# SecureScope is a security scanner, so its own source legitimately contains
+# the attack patterns it detects (the rule pack lists deserialization and
+# TLS-bypass detectors, and the engine carries remediation examples). These are
+# detection definitions, not live vulnerable code paths, so they are suppressed
+# here with an auditable reason.
+suppress:
+  - path: backend/app/rulepacks/securescope-core.yml
+    reason: "SecureScope's own rule pack - detection patterns, not vulnerable code."
+  - path: backend/app/pipeline.py
+    reason: "SecureScope analysis engine - rule logic and remediation examples, not live paths."

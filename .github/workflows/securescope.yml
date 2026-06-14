@@ -1,0 +1,53 @@
+name: SecureScope (self-scan)
+
+# Dogfooding: SecureScope runs *its own* GitHub Action against this repository,
+# uploads the results to GitHub Code Scanning, and gates the build. This is the
+# Stage 07 "ships as a GitHub Action" capability exercised end-to-end.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # weekly Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write # required to upload SARIF to Code Scanning
+
+jobs:
+  scan:
+    name: SecureScope scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run SecureScope
+        id: securescope
+        uses: ./ # the action defined in this repo (action.yml)
+        continue-on-error: true # upload SARIF even when the gate fails
+        with:
+          repository: "."
+          fail-on: high
+          sarif-file: securescope.sarif
+
+      - name: Upload SARIF to Code Scanning
+        if: always() && hashFiles('securescope.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: securescope.sarif
+          category: securescope
+
+      - name: Report verdict
+        run: |
+          echo "Verdict:   ${{ steps.securescope.outputs.verdict }}"
+          echo "Score:     ${{ steps.securescope.outputs.score }}/100"
+          echo "Findings:  ${{ steps.securescope.outputs.findings }}"
+          echo "Reachable: ${{ steps.securescope.outputs.reachable }}"
+
+      - name: Enforce gate
+        if: steps.securescope.outcome == 'failure'
+        run: |
+          echo "::error::SecureScope gate failed (reachable high+ findings)."
+          exit 1

@@ -1,0 +1,193 @@
+"""Project-level configuration: securescope.yml, ignore files, suppressions.
+
+Covers the Stage 01 ``.securescopeignore`` inventory filter, the Stage 04
+``.securescope/suppress.yml`` suppression list, and the Stage 07
+``securescope.yml`` gate configuration. PyYAML is used when available; a small
+fallback keeps the scanner functional if it is not installed.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+try:  # pragma: no cover - exercised indirectly
+    import yaml  # type: ignore
+
+    _HAVE_YAML = True
+except Exception:  # pragma: no cover
+    yaml = None  # type: ignore
+    _HAVE_YAML = False
+
+
+CONFIG_NAMES = ("securescope.yml", "securescope.yaml", ".securescope.yml")
+IGNORE_NAME = ".securescopeignore"
+SUPPRESS_PATHS = (".securescope/suppress.yml", ".securescope/suppress.yaml", "suppress.yml")
+
+VALID_FAIL_ON = {"critical", "high", "medium", "low", "none"}
+
+
+def _load_yaml(text: str) -> dict:
+    if _HAVE_YAML:
+        try:
+            data = yaml.safe_load(text)  # type: ignore[union-attr]
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+    return _mini_yaml(text)
+
+
+def _mini_yaml(text: str) -> dict:
+    """Tiny one-level YAML reader used only when PyYAML is unavailable.
+
+    Supports ``key: value`` and ``key:`` followed by ``- item`` lists, which is
+    all the SecureScope config files require.
+    """
+    result: dict[str, object] = {}
+    current_list: list[str] | None = None
+    current_key: str | None = None
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if line.lstrip().startswith("- ") and current_key is not None:
+            value = line.lstrip()[2:].strip().strip("'\"")
+            if current_list is None:
+                current_list = []
+                result[current_key] = current_list
+            current_list.append(value)
+            continue
+        if ":" in line and not line.startswith(" "):
+            key, _, value = line.partition(":")
+            key = key.strip()
+            value = value.strip().strip("'\"")
+            current_key = key
+            current_list = None
+            if value:
+                result[key] = value
+            else:
+                result[key] = []
+    return result
+
+
+@dataclass
+class Suppression:
+    rule_id: str | None = None
+    path: str | None = None
+    reason: str = ""
+
+    def matches(self, *, rule_id: str, file: str) -> bool:
+        if self.rule_id and self.rule_id != rule_id and self.rule_id != "*":
+            return False
+        if self.path and not (
+            fnmatch.fnmatch(file, self.path) or file.startswith(self.path.rstrip("*"))
+        ):
+            return False
+        return bool(self.rule_id or self.path)
+
+
+@dataclass
+class ScopeConfig:
+    fail_on: str = "high"
+    ignore: list[str] = field(default_factory=list)
+    suppressions: list[Suppression] = field(default_factory=list)
+    osv_offline: bool = False
+    entropy_threshold: float = 4.5
+    paths_excluded: list[str] = field(default_factory=list)
+
+    def is_suppressed(self, *, rule_id: str, file: str) -> Suppression | None:
+        for suppression in self.suppressions:
+            if suppression.matches(rule_id=rule_id, file=file):
+                return suppression
+        return None
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def load_ignore_patterns(root: Path) -> list[str]:
+    text = _read(root / IGNORE_NAME)
+    if not text:
+        return []
+    patterns: list[str] = []
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            patterns.append(line)
+    return patterns
+
+
+def load_suppressions(root: Path) -> list[Suppression]:
+    for candidate in SUPPRESS_PATHS:
+        text = _read(root / candidate)
+        if not text:
+            continue
+        data = _load_yaml(text)
+        items = data.get("suppress") or data.get("suppressions") or []
+        result: list[Suppression] = []
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict):
+                    result.append(
+                        Suppression(
+                            rule_id=str(item["rule_id"]) if item.get("rule_id") else None,
+                            path=str(item["path"]) if item.get("path") else None,
+                            reason=str(item.get("reason", "")),
+                        )
+                    )
+                elif isinstance(item, str):
+                    result.append(Suppression(rule_id=item))
+        if result:
+            return result
+    return []
+
+
+def load_config(root: Path) -> ScopeConfig:
+    """Load securescope.yml + ignore + suppress for a repository root."""
+    config = ScopeConfig()
+    for name in CONFIG_NAMES:
+        text = _read(root / name)
+        if not text:
+            continue
+        data = _load_yaml(text)
+        fail_on = str(data.get("fail_on") or data.get("failOn") or "high").lower()
+        if fail_on in VALID_FAIL_ON:
+            config.fail_on = fail_on
+        ignore = data.get("ignore") or data.get("exclude") or []
+        if isinstance(ignore, list):
+            config.ignore.extend(str(item) for item in ignore)
+        scan = data.get("scan") if isinstance(data.get("scan"), dict) else {}
+        if isinstance(scan, dict):
+            offline = scan.get("offline")
+            if isinstance(offline, bool):
+                config.osv_offline = offline
+            threshold = scan.get("entropy_threshold")
+            if isinstance(threshold, (int, float)):
+                config.entropy_threshold = float(threshold)
+        break
+
+    config.ignore.extend(load_ignore_patterns(root))
+    config.suppressions = load_suppressions(root)
+    return config
+
+
+def path_is_ignored(relative: str, patterns: list[str]) -> bool:
+    if not patterns:
+        return False
+    normalized = relative.lstrip("./")
+    for pattern in patterns:
+        clean = pattern.rstrip("/")
+        if fnmatch.fnmatch(normalized, pattern) or fnmatch.fnmatch(normalized, clean):
+            return True
+        # Directory-style patterns match any descendant path.
+        if re.match(rf"^{re.escape(clean)}(/|$)", normalized):
+            return True
+        if pattern.endswith("/") and normalized.startswith(clean + "/"):
+            return True
+    return False

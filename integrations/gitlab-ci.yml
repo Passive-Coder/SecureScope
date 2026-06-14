@@ -1,0 +1,26 @@
+# SecureScope GitLab CI template (Stage 07 integration).
+#
+# Include this in a GitLab project's .gitlab-ci.yml:
+#
+#   include:
+#     - remote: "https://raw.githubusercontent.com/Passive-Coder/SecureScope/main/integrations/gitlab-ci.yml"
+#
+# It runs the scanner in its container image, gates the pipeline on the
+# severity threshold, and exposes the SARIF report as an artifact.
+securescope:
+  stage: test
+  image: ghcr.io/passive-coder/securescope-action:latest
+  variables:
+    SECURESCOPE_FAIL_ON: "high"
+  script:
+    - securescope scan . --fail-on "$SECURESCOPE_FAIL_ON" --format table --output securescope.sarif
+  artifacts:
+    when: always
+    paths:
+      - securescope.sarif
+    reports:
+      # GitLab ingests SARIF as a SAST report on Ultimate tiers.
+      sast: securescope.sarif
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

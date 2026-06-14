@@ -1,0 +1,14 @@
+apiVersion: v2
+name: securescope
+description: Context-aware security analysis platform (API + dashboard).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - security
+  - sast
+  - sca
+  - sarif
+home: https://github.com/Passive-Coder/SecureScope
+maintainers:
+  - name: SecureScope

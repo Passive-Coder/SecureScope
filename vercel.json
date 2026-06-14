@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "next build",
+  "installCommand": "npm ci",
+  "build": {
+    "env": {
+      "NEXT_PUBLIC_API_URL": "@securescope_api_url"
+    }
+  }
+}

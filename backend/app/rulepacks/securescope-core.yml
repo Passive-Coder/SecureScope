@@ -1,0 +1,258 @@
+# SecureScope core rule pack (Stage 03 YAML rule engine).
+#
+# Two rule families are declared here:
+#   * dependency_rules - vulnerable version floors per ecosystem/package.
+#   * pattern_rules    - single-line source/config detectors.
+#
+# Multi-condition taint, CORS, and JWT rules live in the analysis engine code
+# because they need cross-line and structural context. Every rule_id below is
+# stable and surfaces in SARIF, the API, and the dashboard.
+version: "v19"
+
+dependency_rules:
+  - rule_id: SS-SCA-PY-DJANGO-001
+    ecosystem: python
+    package: django
+    fixed_version: "4.2.16"
+    severity: high
+    cwe: CWE-89
+    title: Vulnerable Django release range
+    description: >-
+      The declared Django version is below a maintained security floor. Older
+      Django releases have shipped high-impact ORM, redirect, and request
+      parsing vulnerabilities.
+  - rule_id: SS-SCA-PY-FLASK-001
+    ecosystem: python
+    package: flask
+    fixed_version: "2.2.5"
+    severity: medium
+    cwe: CWE-20
+    title: Outdated Flask dependency
+    description: >-
+      The Flask version is below the security baseline used by this scanner.
+      Upgrade to pull in hardened request and dependency handling.
+  - rule_id: SS-SCA-PY-JINJA2-001
+    ecosystem: python
+    package: jinja2
+    fixed_version: "3.1.4"
+    severity: critical
+    cwe: CWE-1336
+    title: Vulnerable Jinja2 template engine
+    description: >-
+      The declared Jinja2 version is below the hardened 3.1.4 release. Template
+      engines are high-risk when user-controlled template names or content can
+      reach rendering paths.
+  - rule_id: SS-SCA-PY-PYYAML-001
+    ecosystem: python
+    package: pyyaml
+    fixed_version: "6.0.1"
+    severity: high
+    cwe: CWE-502
+    title: Unsafe PyYAML release range
+    description: >-
+      The declared PyYAML version is below the scanner baseline. Unsafe loading
+      patterns in affected applications can lead to arbitrary object
+      construction.
+  - rule_id: SS-SCA-PY-MULTIPART-001
+    ecosystem: python
+    package: python-multipart
+    fixed_version: "0.0.9"
+    severity: high
+    cwe: CWE-400
+    title: Multipart parser below security baseline
+    description: >-
+      The multipart parser is below the hardened release used by this scanner.
+      Upload parsers sit on public request paths and should be kept current.
+  - rule_id: SS-SCA-PY-REQUESTS-001
+    ecosystem: python
+    package: requests
+    fixed_version: "2.32.0"
+    severity: medium
+    cwe: CWE-295
+    title: Outdated Requests dependency
+    description: >-
+      The Requests version is below the scanner security baseline. Upgrade to
+      receive current TLS and dependency fixes.
+  - rule_id: SS-SCA-PY-URLLIB3-001
+    ecosystem: python
+    package: urllib3
+    fixed_version: "1.26.19"
+    severity: high
+    cwe: CWE-295
+    title: Vulnerable urllib3 release range
+    description: >-
+      The declared urllib3 version is below a security-fixed baseline. HTTP
+      client dependencies often sit on credentialed outbound paths.
+  - rule_id: SS-SCA-NPM-AXIOS-001
+    ecosystem: npm
+    package: axios
+    fixed_version: "1.6.8"
+    severity: high
+    cwe: CWE-918
+    title: Vulnerable Axios release range
+    description: >-
+      The declared Axios version is below the scanner security baseline. Older
+      releases have included request smuggling, SSRF, and CSRF related fixes.
+  - rule_id: SS-SCA-NPM-EXPRESS-001
+    ecosystem: npm
+    package: express
+    fixed_version: "4.18.3"
+    severity: medium
+    cwe: CWE-20
+    title: Outdated Express dependency
+    description: >-
+      The Express version is below the scanner security baseline. Upgrade the
+      web framework before exposing routes publicly.
+  - rule_id: SS-SCA-NPM-JWT-001
+    ecosystem: npm
+    package: jsonwebtoken
+    fixed_version: "9.0.0"
+    severity: high
+    cwe: CWE-347
+    title: Vulnerable JSON Web Token library
+    description: >-
+      The jsonwebtoken version is below the hardened 9.x release line. JWT
+      parsing and verification libraries are security-critical.
+  - rule_id: SS-SCA-NPM-LODASH-001
+    ecosystem: npm
+    package: lodash
+    fixed_version: "4.17.21"
+    severity: high
+    cwe: CWE-1321
+    title: Prototype pollution in lodash release range
+    description: >-
+      The declared lodash version is below 4.17.21, a common baseline for
+      prototype pollution fixes.
+  - rule_id: SS-SCA-NPM-MINIMIST-001
+    ecosystem: npm
+    package: minimist
+    fixed_version: "1.2.6"
+    severity: high
+    cwe: CWE-1321
+    title: Prototype pollution in minimist release range
+    description: >-
+      The declared minimist version is below 1.2.6. Affected argument parsers
+      can pollute object prototypes when attacker-controlled arguments are
+      parsed.
+
+pattern_rules:
+  - rule_id: SS-SECRET-AWS-001
+    title: Hardcoded AWS access key
+    severity: high
+    cwe: CWE-798
+    confidence: high
+    regex: "\\b(AKIA|ASIA)[0-9A-Z]{16}\\b"
+    mask: true
+    skip_comments: true
+    description: >-
+      A credential-like value is committed in source. Assume it is exposed and
+      rotate it before deploying.
+    remediation_summary: Move the secret to a managed secret store and rotate the exposed credential.
+    remediation_diff: "- hardcoded credential\n+ read from deployment secret store"
+  - rule_id: SS-SECRET-STRIPE-001
+    title: Hardcoded live Stripe secret key
+    severity: critical
+    cwe: CWE-798
+    confidence: high
+    regex: "\\bsk_live_[A-Za-z0-9]{16,}\\b"
+    mask: true
+    skip_comments: true
+    description: A live Stripe secret key is committed in source and must be rotated immediately.
+    remediation_summary: Rotate the Stripe key and load it from a managed secret store.
+    remediation_diff: "- hardcoded credential\n+ read from deployment secret store"
+  - rule_id: SS-SECRET-GITHUB-001
+    title: Hardcoded GitHub access token
+    severity: high
+    cwe: CWE-798
+    confidence: high
+    regex: "\\bgh[pousr]_[A-Za-z0-9_]{20,}\\b"
+    mask: true
+    skip_comments: true
+    description: A GitHub token is committed in source. Treat it as exposed and revoke it.
+    remediation_summary: Revoke the token and load it from a managed secret store.
+    remediation_diff: "- hardcoded credential\n+ read from deployment secret store"
+  - rule_id: SS-SECRET-SLACK-001
+    title: Hardcoded Slack token
+    severity: high
+    cwe: CWE-798
+    confidence: high
+    regex: "\\bxox[baprs]-[A-Za-z0-9-]{20,}\\b"
+    mask: true
+    skip_comments: true
+    description: A Slack token is committed in source. Treat it as exposed and revoke it.
+    remediation_summary: Revoke the token and load it from a managed secret store.
+    remediation_diff: "- hardcoded credential\n+ read from deployment secret store"
+  - rule_id: SS-SECRET-PRIVATE-KEY-001
+    title: Private key material committed to repository
+    severity: critical
+    cwe: CWE-798
+    confidence: high
+    all_substring: ["begin ", " private key"]
+    description: >-
+      Private key material is present in a scanned file. This key should be
+      considered compromised.
+    remediation_summary: Remove the key from git history where possible and rotate every derived credential.
+    remediation_diff: "- committed private key\n+ managed secret reference"
+  - rule_id: SS-DESERIALIZE-YAML-001
+    title: Unsafe YAML deserialization
+    severity: high
+    cwe: CWE-502
+    confidence: high
+    validated: true
+    any_substring: ["yaml.load("]
+    none_substring: ["safeloader"]
+    description: >-
+      yaml.load can construct arbitrary Python objects. Use safe_load unless
+      object construction is explicitly required and isolated.
+    remediation_summary: Use yaml.safe_load for untrusted YAML.
+    remediation_diff: "- yaml.load(payload)\n+ yaml.safe_load(payload)"
+  - rule_id: SS-DESERIALIZE-PICKLE-001
+    title: Pickle deserialization in application code
+    severity: high
+    cwe: CWE-502
+    confidence: medium
+    any_substring: ["pickle.loads(", "pickle.load("]
+    description: Pickle deserialization can execute code when the input is attacker-controlled.
+    remediation_summary: Replace pickle with a data-only format such as JSON for untrusted input.
+    remediation_diff: "- pickle.loads(payload)\n+ json.loads(payload)"
+  - rule_id: SS-XSS-REACT-001
+    title: React HTML injection sink
+    severity: medium
+    cwe: CWE-79
+    confidence: medium
+    any_substring: ["dangerouslysetinnerhtml"]
+    description: dangerouslySetInnerHTML bypasses React escaping and must only receive trusted, sanitized HTML.
+    remediation_summary: Sanitize HTML with an allowlist sanitizer before rendering.
+    remediation_diff: "- dangerouslySetInnerHTML={{ __html: value }}\n+ dangerouslySetInnerHTML={{ __html: sanitize(value) }}"
+  - rule_id: SS-TLS-VERIFY-001
+    title: TLS certificate verification disabled
+    severity: medium
+    cwe: CWE-295
+    confidence: high
+    validated: true
+    any_substring: ["verify=false", "rejectunauthorized: false"]
+    description: Disabling TLS verification allows man-in-the-middle interception of protected traffic.
+    remediation_summary: Remove the TLS bypass and trust only configured CAs.
+    remediation_diff: "- verify=False\n+ verify=True"
+  - rule_id: SS-CONFIG-DEBUG-001
+    title: Debug mode enabled
+    severity: medium
+    cwe: CWE-489
+    confidence: medium
+    validated: true
+    regex: "\\bdebug\\s*[:=]\\s*true\\b"
+    description: >-
+      Debug mode can expose stack traces, environment values, or interactive
+      consoles when deployed.
+    remediation_summary: Disable debug mode in committed runtime config.
+    remediation_diff: "- debug: true\n+ debug: false"
+  - rule_id: SS-CRYPTO-WEAK-HASH-001
+    title: Weak hashing primitive used
+    severity: low
+    cwe: CWE-327
+    confidence: medium
+    languages: [py, js, ts, tsx, jsx]
+    any_substring: ["md5(", "sha1("]
+    description: MD5 and SHA-1 are unsuitable for security-sensitive integrity, password, or signature workflows.
+    remediation_summary: Use SHA-256 or a password hashing function such as Argon2, bcrypt, or scrypt.
+    remediation_diff: "- hashlib.md5(value)\n+ hashlib.sha256(value)"

@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+.next
+out
+backend/.vendor
+backend/.pytest_cache
+**/__pycache__
+**/*.pyc
+.venv
+.venv-1
+*.tsbuildinfo
+outputs
+.DS_Store
+npm-debug.log*
+README.md
+deploy/helm

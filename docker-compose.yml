@@ -1,0 +1,64 @@
+# SecureScope dev deployment.
+#
+#   docker compose up --build
+#
+# Dashboard:  http://localhost:3000
+# API:        http://localhost:8000  (docs at /docs, GraphQL at /graphql)
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: securescope-api:dev
+    ports:
+      - "8000:8000"
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://securescope:securescope@postgres:5432/securescope
+      SECURESCOPE_CACHE_DIR: /tmp/securescope-cache
+    depends_on:
+      redis:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    image: securescope-web:dev
+    ports:
+      - "3000:3000"
+    environment:
+      # Browser-side calls go to the host-published API port.
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: securescope
+      POSTGRES_PASSWORD: securescope
+      POSTGRES_DB: securescope
+    ports:
+      - "5432:5432"
+    volumes:
+      - securescope-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U securescope"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  securescope-pgdata:

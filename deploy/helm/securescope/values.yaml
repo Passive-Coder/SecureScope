@@ -1,0 +1,43 @@
+nameOverride: ""
+fullnameOverride: ""
+
+api:
+  image:
+    repository: ghcr.io/passive-coder/securescope-api
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicas: 1
+  port: 8000
+  env:
+    REDIS_URL: ""
+    DATABASE_URL: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+web:
+  image:
+    repository: ghcr.io/passive-coder/securescope-web
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicas: 1
+  port: 3000
+  # Browser-reachable API URL (set to your ingress host).
+  apiUrl: "http://localhost:8000"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "500m"
+      memory: 512Mi
+
+ingress:
+  enabled: false
+  className: ""
+  host: securescope.example.com
+  annotations: {}

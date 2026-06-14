@@ -1,0 +1,54 @@
+name: "SecureScope"
+description: "Context-aware security analysis for open-source dependencies. Gates merges and emits SARIF."
+author: "SecureScope (VIT Vellore)"
+branding:
+  icon: "shield"
+  color: "orange"
+
+inputs:
+  repository:
+    description: "Path, owner/repo, or Git URL to scan. Defaults to the checked-out workspace."
+    required: false
+    default: "."
+  branch:
+    description: "Branch to scan when a remote repository is given."
+    required: false
+    default: ""
+  fail-on:
+    description: "Severity that fails the gate: critical, high, medium, low, or none."
+    required: false
+    default: "high"
+  sarif-file:
+    description: "Path (relative to the workspace) for the generated SARIF report."
+    required: false
+    default: "securescope.sarif"
+  offline:
+    description: "Skip OSV.dev network lookups and use the bundled rule pack only."
+    required: false
+    default: "false"
+
+outputs:
+  verdict:
+    description: "Gate verdict: pass, warn, or fail."
+  score:
+    description: "Security posture score (0-100)."
+  findings:
+    description: "Total number of findings."
+  critical:
+    description: "Number of critical findings."
+  high:
+    description: "Number of high findings."
+  reachable:
+    description: "Number of reachable findings."
+  sarif-file:
+    description: "Path to the generated SARIF file."
+
+runs:
+  using: "docker"
+  image: "action/Dockerfile"
+  env:
+    SECURESCOPE_REPOSITORY: ${{ inputs.repository }}
+    SECURESCOPE_BRANCH: ${{ inputs.branch }}
+    SECURESCOPE_FAIL_ON: ${{ inputs.fail-on }}
+    SECURESCOPE_SARIF_FILE: ${{ inputs.sarif-file }}
+    SECURESCOPE_OFFLINE_INPUT: ${{ inputs.offline }}

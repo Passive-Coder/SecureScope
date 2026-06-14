@@ -1,0 +1,18 @@
+# SecureScope configuration for this repository (Stage 07 gate config).
+# Read by the CLI and the GitHub Action.
+
+# Merge gate: fail when a reachable finding at this severity (or above) exists.
+fail_on: high
+
+scan:
+  # Shannon-entropy threshold (bits/char) for the Stage 02 secret scanner.
+  entropy_threshold: 4.5
+  # OSV.dev lookups run online by default; CI sets SECURESCOPE_OFFLINE=1.
+  offline: false
+
+# Paths excluded from the file inventory (in addition to the built-in
+# defaults: node_modules, .venv, dist, build, tests, vendor, ...).
+ignore:
+  - ".securescope/" # SecureScope's own config/suppression files
+  - "outputs/"
+  - "**/*.min.js"

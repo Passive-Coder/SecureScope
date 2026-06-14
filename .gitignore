@@ -1,0 +1,14 @@
+.next/
+node_modules/
+.venv/
+.venv-1/
+backend/.vendor/
+backend/build/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.tsbuildinfo
+.DS_Store
+outputs/
+securescope.sarif

@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "securescope"
+version = "0.1.0"
+description = "Context-aware security analysis for open-source dependencies (7-stage workflow)."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "Vimalaadhityan" },
+    { name = "Sree Raj Muthaiya" },
+    { name = "Adhyan Jain" },
+]
+keywords = ["security", "sast", "sca", "sarif", "osv", "vulnerability", "ci"]
+dependencies = [
+    "fastapi==0.115.12",
+    "httpx==0.28.1",
+    "pydantic==2.11.5",
+    "PyYAML==6.0.2",
+    "typer==0.15.2",
+    "strawberry-graphql==0.262.5",
+    "uvicorn[standard]==0.34.3",
+]
+
+[project.optional-dependencies]
+test = ["pytest==8.4.0"]
+
+[project.scripts]
+securescope = "app.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Passive-Coder/SecureScope"
+Repository = "https://github.com/Passive-Coder/SecureScope"
+
+[tool.setuptools]
+packages = ["app"]
+
+[tool.setuptools.package-data]
+app = ["rulepacks/*.yml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
