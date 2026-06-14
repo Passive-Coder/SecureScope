@@ -20,7 +20,15 @@ from .cache import DEFAULT_TTL_SECONDS, get_cache
 OSV_QUERYBATCH_URL = "https://api.osv.dev/v1/querybatch"
 OSV_VULN_URL = "https://api.osv.dev/v1/vulns/{vuln_id}"
 
-ECOSYSTEM_MAP = {"python": "PyPI", "npm": "npm"}
+ECOSYSTEM_MAP = {
+    "python": "PyPI",
+    "npm": "npm",
+    "maven": "Maven",
+    "go": "Go",
+    "cargo": "crates.io",
+    "nuget": "NuGet",
+    "rubygems": "RubyGems",
+}
 MAX_VULN_DETAILS = 6  # cap detail fetches per package to stay polite
 HTTP_TIMEOUT = 12.0
 

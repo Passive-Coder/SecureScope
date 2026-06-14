@@ -1,10 +1,21 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { createScan, getLatestScan, sarifUrl, sendFeedback } from "@/lib/api";
+import {
+  createScan,
+  getLatestScan,
+  getRulePack,
+  listScans,
+  reportUrl,
+  runLearning,
+  sarifUrl,
+  sendFeedback,
+} from "@/lib/api";
 import type {
   FeedbackAction,
   Finding,
+  PatchBundle,
+  RulePackInfo,
   Scan,
   ScanStage,
   Severity,
@@ -119,6 +130,20 @@ const emptyScan: Scan = {
   verdict: "pass",
   failOn: "high",
   score: 100,
+  profile: {
+    languages: {},
+    frameworks: [],
+    packageManagers: [],
+    buildSystems: [],
+    rootMarkers: [],
+    fileCount: 0,
+    loc: 0,
+    dependencyCount: 0,
+    importCount: 0,
+    fingerprint: "-",
+  },
+  rulePack: "not loaded",
+  warnings: [],
   summary: {
     critical: 0,
     high: 0,
@@ -132,6 +157,7 @@ const emptyScan: Scan = {
     status: "pending" as const,
   })),
   findings: [],
+  patches: [],
 };
 
 function formatDuration(ms: number | null) {
@@ -274,6 +300,190 @@ function StagePipeline({
           <p>{scan.stages[activeStage - 1].detail}</p>
         </div>
         <span>{formatDuration(scan.stages[activeStage - 1].durationMs)}</span>
+      </div>
+    </section>
+  );
+}
+
+function ProjectProfileView({ scan }: { scan: Scan }) {
+  const groups = [
+    ["Languages", Object.keys(scan.profile.languages)],
+    ["Frameworks", scan.profile.frameworks],
+    ["Package managers", scan.profile.packageManagers],
+    ["Build systems", scan.profile.buildSystems],
+    ["Root markers", scan.profile.rootMarkers],
+  ] as const;
+
+  return (
+    <section className="profile-workspace">
+      <div className="profile-stats">
+        <div>
+          <span>Files inventoried</span>
+          <strong>{scan.profile.fileCount}</strong>
+        </div>
+        <div>
+          <span>Nonblank LOC</span>
+          <strong>{scan.profile.loc.toLocaleString()}</strong>
+        </div>
+        <div>
+          <span>Dependencies</span>
+          <strong>{scan.profile.dependencyCount}</strong>
+        </div>
+        <div>
+          <span>Imports</span>
+          <strong>{scan.profile.importCount}</strong>
+        </div>
+      </div>
+      <div className="profile-groups">
+        {groups.map(([label, values]) => (
+          <div key={label}>
+            <span>{label}</span>
+            <p>{values.length ? values.join(" · ") : "None detected"}</p>
+          </div>
+        ))}
+      </div>
+      <div className="fingerprint">
+        <span>Deterministic project fingerprint</span>
+        <code>{scan.profile.fingerprint}</code>
+      </div>
+    </section>
+  );
+}
+
+function ReportsWorkspace({
+  scan,
+  history,
+}: {
+  scan: Scan;
+  history: Scan[];
+}) {
+  function downloadPatch(patch: PatchBundle) {
+    const blob = new Blob([patch.patch], { type: "text/x-diff" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${patch.id}.patch`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <section className="reports-workspace">
+      <div className="report-actions">
+        {(["sarif", "json", "csv"] as const).map((format) => (
+          <a
+            key={format}
+            href={reportUrl(scan.id, format)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <ReportIcon />
+            <span>
+              <strong>{format.toUpperCase()}</strong>
+              Download the current evidence set
+            </span>
+          </a>
+        ))}
+      </div>
+      <div className="workspace-grid">
+        <div className="patch-list">
+          <div className="workspace-title">
+            <span className="eyebrow">Patch bundles</span>
+            <h2>Generated changes stay reviewable.</h2>
+          </div>
+          {scan.patches.length === 0 ? (
+            <p className="workspace-empty">No deterministic patches were generated.</p>
+          ) : (
+            scan.patches.map((patch) => (
+              <article key={patch.id}>
+                <div>
+                  <strong>{patch.title}</strong>
+                  <code>{patch.files.join(", ")}</code>
+                </div>
+                <span className={`validation validation-${patch.validation.status}`}>
+                  {patch.validation.status}
+                </span>
+                <button type="button" onClick={() => downloadPatch(patch)}>
+                  Download
+                </button>
+              </article>
+            ))
+          )}
+        </div>
+        <div className="history-list">
+          <div className="workspace-title">
+            <span className="eyebrow">Run history</span>
+            <h2>Recent repository scans</h2>
+          </div>
+          {history.slice(0, 8).map((item) => (
+            <article key={item.id}>
+              <div>
+                <strong>{item.repository}</strong>
+                <code>
+                  {item.branch} · {item.commit}
+                </code>
+              </div>
+              <span>{item.score}/100</span>
+              <b className={`history-verdict history-${item.verdict}`}>
+                {item.verdict}
+              </b>
+            </article>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function RulePackWorkspace({
+  info,
+  onLearn,
+  learning,
+}: {
+  info: RulePackInfo | null;
+  onLearn: () => void;
+  learning: boolean;
+}) {
+  const weights = Object.entries(info?.weights ?? {}).sort((a, b) =>
+    a[0].localeCompare(b[0]),
+  );
+  return (
+    <section className="rulepack-workspace">
+      <div className="rulepack-summary">
+        <div>
+          <span>Active version</span>
+          <strong>{info?.version ?? "Unavailable"}</strong>
+        </div>
+        <div>
+          <span>Rules loaded</span>
+          <strong>{info?.rules ?? 0}</strong>
+        </div>
+        <div>
+          <span>Feedback signals</span>
+          <strong>{info?.tunedSignals ?? 0}</strong>
+        </div>
+        <button className="primary-button" type="button" onClick={onLearn}>
+          {learning ? "Aggregating..." : "Run learning cycle"}
+        </button>
+      </div>
+      <div className="weight-table">
+        <div className="workspace-title">
+          <span className="eyebrow">Learned weights</span>
+          <h2>Developer feedback adjusts future ranking.</h2>
+        </div>
+        {weights.length === 0 ? (
+          <p className="workspace-empty">
+            No learned weights yet. Accept, reject, suppress, or snooze findings,
+            then run the learning cycle.
+          </p>
+        ) : (
+          weights.map(([rule, weight]) => (
+            <div key={rule}>
+              <code>{rule}</code>
+              <span>{weight.toFixed(2)}x</span>
+            </div>
+          ))
+        )}
       </div>
     </section>
   );
@@ -537,13 +747,17 @@ function FindingInspector({
               <div>
                 <strong>
                   {finding.remediation.validated
-                    ? "Sandbox validation passed"
-                    : "Manual validation required"}
+                    ? "Patch validation passed"
+                    : finding.remediation.patchId
+                      ? "Patch generated for review"
+                      : "Manual remediation required"}
                 </strong>
                 <span>
                   {finding.remediation.validated
-                    ? "Smoke tests and build completed without regression."
-                    : "Credential rotation cannot be fully validated in a sandbox."}
+                    ? "The configured repository check passed in an isolated copy."
+                    : finding.remediation.patchId
+                      ? "Run patch validation before opening an automated pull request."
+                      : "This finding cannot be changed safely without developer context."}
                 </span>
               </div>
             </div>
@@ -551,6 +765,20 @@ function FindingInspector({
         )}
       </div>
       <footer>
+        <button
+          className="secondary-button"
+          type="button"
+          onClick={() => onAction("rejected")}
+        >
+          Reject
+        </button>
+        <button
+          className="secondary-button"
+          type="button"
+          onClick={() => onAction("snoozed")}
+        >
+          Snooze
+        </button>
         <button
           className="secondary-button"
           type="button"
@@ -584,6 +812,8 @@ function ScanDialog({
     repository: string;
     branch: string;
     failOn: Severity;
+    offline: boolean;
+    validatePatches: boolean;
   }) => void;
   scanning: boolean;
   progress: number;
@@ -594,10 +824,12 @@ function ScanDialog({
   );
   const [branch, setBranch] = useState("main");
   const [failOn, setFailOn] = useState<Severity>("high");
+  const [offline, setOffline] = useState(false);
+  const [validatePatches, setValidatePatches] = useState(false);
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    onSubmit({ repository, branch, failOn });
+    onSubmit({ repository, branch, failOn, offline, validatePatches });
   }
 
   if (!open) return null;
@@ -670,20 +902,30 @@ function ScanDialog({
               </label>
             </div>
             <div className="scan-options">
-              <div>
+              <label className="scan-option">
+                <input
+                  type="checkbox"
+                  checked={offline}
+                  onChange={(event) => setOffline(event.target.checked)}
+                />
                 <CheckIcon />
                 <span>
-                  <strong>Source and manifest scan</strong>
-                  Clone a Git URL or inspect an existing local directory.
+                  <strong>Deterministic offline scan</strong>
+                  Skip live OSV lookups and use the pinned rule pack.
                 </span>
-              </div>
-              <div>
+              </label>
+              <label className="scan-option">
+                <input
+                  type="checkbox"
+                  checked={validatePatches}
+                  onChange={(event) => setValidatePatches(event.target.checked)}
+                />
                 <CheckIcon />
                 <span>
-                  <strong>Evidence-backed findings</strong>
-                  Return real file, line, rule, and remediation details.
+                  <strong>Validate generated patches</strong>
+                  Apply each deterministic patch in an isolated repository copy.
                 </span>
-              </div>
+              </label>
             </div>
             {error && <p className="form-error">{error}</p>}
             <button className="primary-button dialog-submit" type="submit">
@@ -707,14 +949,19 @@ export function SecureScopeApp() {
   const [progress, setProgress] = useState(0);
   const [scanError, setScanError] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [history, setHistory] = useState<Scan[]>([]);
+  const [rulePack, setRulePack] = useState<RulePackInfo | null>(null);
+  const [learning, setLearning] = useState(false);
 
   useEffect(() => {
-    getLatestScan()
-      .then((latest) => {
+    Promise.all([getLatestScan(), listScans(), getRulePack()])
+      .then(([latest, recent, pack]) => {
         if (latest) {
           setScan(latest);
           setSelectedFinding(latest.findings[0] ?? null);
         }
+        setHistory(recent);
+        setRulePack(pack);
         setLoadError("");
       })
       .catch((error) => {
@@ -730,6 +977,8 @@ export function SecureScopeApp() {
     repository: string;
     branch: string;
     failOn: Severity;
+    offline: boolean;
+    validatePatches: boolean;
   }) {
     setScanning(true);
     setProgress(0);
@@ -742,6 +991,10 @@ export function SecureScopeApp() {
       const next = await createScan(input);
       await new Promise((resolve) => window.setTimeout(resolve, 1000));
       setScan(next);
+      setHistory((current) => [
+        next,
+        ...current.filter((item) => item.id !== next.id),
+      ]);
       setSelectedFinding(next.findings[0] ?? null);
       setActiveStage(4);
       setDialogOpen(false);
@@ -755,6 +1008,20 @@ export function SecureScopeApp() {
       window.clearInterval(timer);
       setScanning(false);
       setProgress(0);
+    }
+  }
+
+  async function handleLearning() {
+    setLearning(true);
+    try {
+      setRulePack(await runLearning());
+      setLoadError("");
+    } catch (error) {
+      setLoadError(
+        error instanceof Error ? error.message : "Learning run failed.",
+      );
+    } finally {
+      setLearning(false);
     }
   }
 
@@ -772,6 +1039,7 @@ export function SecureScopeApp() {
     );
     try {
       await sendFeedback(id, action);
+      setRulePack(await getRulePack());
     } catch {
       // The local UI keeps the action visible when the optional API is offline.
     }
@@ -849,89 +1117,167 @@ export function SecureScopeApp() {
               API unavailable: {loadError}
             </div>
           )}
-          <section className="overview-head">
-            <div>
-              <span className="eyebrow">Security overview</span>
-              <h1>Context changes the priority.</h1>
-              <p>
-                SecureScope ranks what can reach production, validates the fix,
-                and keeps the evidence attached.
-              </p>
+          {displayScan.warnings.map((warning) => (
+            <div className="scan-warning" key={warning}>
+              {warning}
             </div>
-            <div className={`verdict verdict-${displayScan.verdict}`}>
-              <span>Merge verdict</span>
-              <strong>{displayScan.verdict}</strong>
-              <small>Threshold: {displayScan.failOn} or above</small>
-            </div>
-          </section>
+          ))}
 
-          <section className="metrics">
-            <article className="posture-metric">
-              <span>Security posture</span>
-              <div className="posture-score">
-                <strong>{displayScan.score}</strong>
-                <small>/100</small>
-              </div>
-              <div className="score-track">
-                <span style={{ width: `${displayScan.score}%` }} />
-              </div>
-              <p>
-                {scan ? "Calculated from current findings" : "Run a scan to calculate posture"}
-              </p>
-            </article>
-            <article>
-              <span>Open findings</span>
-              <strong>{openFindings}</strong>
-              <div className="severity-stack">
-                <i className="critical" style={{ flex: displayScan.summary.critical }} />
-                <i className="high" style={{ flex: displayScan.summary.high }} />
-                <i className="medium" style={{ flex: displayScan.summary.medium }} />
-                <i className="low" style={{ flex: displayScan.summary.low }} />
-              </div>
-              <p>
-                {displayScan.summary.critical} critical · {displayScan.summary.high} high
-              </p>
-            </article>
-            <article>
-              <span>Reachable now</span>
-              <strong>{displayScan.summary.reachable}</strong>
-              <div className="reach-ring">
-                <span>{reachabilityPercent}%</span>
-              </div>
-              <p>Call graph confirmed</p>
-            </article>
-            <article>
-              <span>Fix-ready</span>
-              <strong>{displayScan.summary.fixReady}</strong>
-              <div className="fix-bars">
-                <i />
-                <i />
-                <i />
-                <i />
-                <i className="muted" />
-              </div>
-              <p>Sandbox-validated patches</p>
-            </article>
-            <article className="trend-card">
-              <div>
-                <span>Evidence set</span>
-                <strong>{displayScan.findings.length}</strong>
-                <p>Real file and line findings</p>
-              </div>
-            </article>
-          </section>
+          {activeNav === "Overview" && (
+            <>
+              <section className="overview-head">
+                <div>
+                  <span className="eyebrow">Security overview</span>
+                  <h1>Context changes the priority.</h1>
+                  <p>
+                    SecureScope ranks what can reach production, generates the
+                    fix, and keeps the evidence attached.
+                  </p>
+                </div>
+                <div className={`verdict verdict-${displayScan.verdict}`}>
+                  <span>Merge verdict</span>
+                  <strong>{displayScan.verdict}</strong>
+                  <small>Threshold: {displayScan.failOn} or above</small>
+                </div>
+              </section>
 
-          <StagePipeline
-            scan={displayScan}
-            activeStage={activeStage}
-            onSelect={setActiveStage}
-          />
+              <section className="metrics">
+                <article className="posture-metric">
+                  <span>Security posture</span>
+                  <div className="posture-score">
+                    <strong>{displayScan.score}</strong>
+                    <small>/100</small>
+                  </div>
+                  <div className="score-track">
+                    <span style={{ width: `${displayScan.score}%` }} />
+                  </div>
+                  <p>
+                    {scan
+                      ? "Calculated from current findings"
+                      : "Run a scan to calculate posture"}
+                  </p>
+                </article>
+                <article>
+                  <span>Open findings</span>
+                  <strong>{openFindings}</strong>
+                  <div className="severity-stack">
+                    <i
+                      className="critical"
+                      style={{ flex: displayScan.summary.critical }}
+                    />
+                    <i
+                      className="high"
+                      style={{ flex: displayScan.summary.high }}
+                    />
+                    <i
+                      className="medium"
+                      style={{ flex: displayScan.summary.medium }}
+                    />
+                    <i
+                      className="low"
+                      style={{ flex: displayScan.summary.low }}
+                    />
+                  </div>
+                  <p>
+                    {displayScan.summary.critical} critical ·{" "}
+                    {displayScan.summary.high} high
+                  </p>
+                </article>
+                <article>
+                  <span>Reachable now</span>
+                  <strong>{displayScan.summary.reachable}</strong>
+                  <div className="reach-ring">
+                    <span>{reachabilityPercent}%</span>
+                  </div>
+                  <p>Import and sink evidence confirmed</p>
+                </article>
+                <article>
+                  <span>Fix-ready</span>
+                  <strong>{displayScan.summary.fixReady}</strong>
+                  <div className="fix-bars">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i className="muted" />
+                  </div>
+                  <p>Deterministic patch bundles</p>
+                </article>
+                <article className="trend-card">
+                  <div>
+                    <span>Evidence set</span>
+                    <strong>{displayScan.findings.length}</strong>
+                    <p>Real file and line findings</p>
+                  </div>
+                </article>
+              </section>
 
-          <FindingsTable
-            findings={displayScan.findings}
-            selectedId={selectedFinding?.id ?? ""}
-            onSelect={setSelectedFinding}
-          />
+              <StagePipeline
+                scan={displayScan}
+                activeStage={activeStage}
+                onSelect={setActiveStage}
+              />
+
+              <FindingsTable
+                findings={displayScan.findings}
+                selectedId={selectedFinding?.id ?? ""}
+                onSelect={setSelectedFinding}
+              />
+            </>
+          )}
+
+          {activeNav === "Findings" && (
+            <>
+              <section className="workspace-head">
+                <span className="eyebrow">Finding operations</span>
+                <h1>Review evidence, remediation, and team decisions.</h1>
+              </section>
+              <FindingsTable
+                findings={displayScan.findings}
+                selectedId={selectedFinding?.id ?? ""}
+                onSelect={setSelectedFinding}
+              />
+            </>
+          )}
+
+          {activeNav === "Pipeline" && (
+            <>
+              <section className="workspace-head">
+                <span className="eyebrow">Typed execution</span>
+                <h1>Every stage exposes its contract and result.</h1>
+              </section>
+              <ProjectProfileView scan={displayScan} />
+              <StagePipeline
+                scan={displayScan}
+                activeStage={activeStage}
+                onSelect={setActiveStage}
+              />
+            </>
+          )}
+
+          {activeNav === "Reports" && (
+            <>
+              <section className="workspace-head">
+                <span className="eyebrow">Outputs</span>
+                <h1>One scan, reports for humans and automation.</h1>
+              </section>
+              <ReportsWorkspace scan={displayScan} history={history} />
+            </>
+          )}
+
+          {activeNav === "Rule pack" && (
+            <>
+              <section className="workspace-head">
+                <span className="eyebrow">Continuous feedback</span>
+                <h1>Turn developer decisions into ranking signals.</h1>
+              </section>
+              <RulePackWorkspace
+                info={rulePack}
+                onLearn={handleLearning}
+                learning={learning}
+              />
+            </>
+          )}
         </div>
       </main>
       {selectedFinding && (

@@ -26,6 +26,7 @@ try:
     from .pipeline import build_scan
     from .rules import load_core_rulepack
     from .sarif import to_sarif
+    from .store import store
 except ImportError:  # Allow `python backend/app/cli.py` execution.
     backend_root = Path(__file__).resolve().parents[1]
     if str(backend_root) not in sys.path:
@@ -35,6 +36,7 @@ except ImportError:  # Allow `python backend/app/cli.py` execution.
     from app.pipeline import build_scan
     from app.rules import load_core_rulepack
     from app.sarif import to_sarif
+    from app.store import store
 
 app = typer.Typer(
     name="securescope",
@@ -108,6 +110,8 @@ def _emit_ci_outputs(scan) -> None:
                 handle.write(f"critical={s.critical}\n")
                 handle.write(f"high={s.high}\n")
                 handle.write(f"reachable={s.reachable}\n")
+                handle.write(f"patches={len(scan.patches)}\n")
+                handle.write(f"rule-pack={scan.rule_pack}\n")
         except OSError:
             pass
 
@@ -168,6 +172,11 @@ def scan(
     offline: bool = typer.Option(
         False, "--offline", help="Skip OSV.dev network lookups (rule pack only)."
     ),
+    validate_patches: bool = typer.Option(
+        False,
+        "--validate-patches",
+        help="Apply generated patches in an isolated copy and run validation.",
+    ),
 ) -> None:
     """Scan a repository and emit a report, gating on severity for CI."""
     if offline:
@@ -182,7 +191,13 @@ def scan(
 
     threshold = fail_on or _default_fail_on(repository)
     try:
-        request = ScanRequest(repository=repository, branch=branch, fail_on=threshold)
+        request = ScanRequest(
+            repository=repository,
+            branch=branch,
+            fail_on=threshold,
+            offline=offline,
+            validate_patches=validate_patches,
+        )
         scan_result = build_scan(request)
     except (RuntimeError, ValueError, TimeoutError) as exc:
         typer.secho(f"Scan failed: {exc}", fg=typer.colors.RED, err=True)
@@ -233,6 +248,27 @@ def rulepack() -> None:
         f"  dependency rules: {len(pack.dependency_rules)}\n"
         f"  pattern rules:    {len(pack.pattern_rules)}"
     )
+
+
+@app.command()
+def learn() -> None:
+    """Aggregate pending developer feedback into the next rule-pack weights."""
+    result = store.run_learning()
+    typer.echo(
+        f"{result.rule_pack}: processed {result.processed} signals across "
+        f"{result.updated_rules} rules"
+    )
+
+
+@app.command("export-state")
+def export_state(
+    output: Path = typer.Option(
+        Path("securescope-state.json"), "--output", "-o", help="Export destination."
+    )
+) -> None:
+    """Export persisted scans, feedback, and learned weights as JSON."""
+    output.write_text(json.dumps(store.export_state(), indent=2), encoding="utf-8")
+    typer.echo(f"Wrote SecureScope state to {output}")
 
 
 @app.command()

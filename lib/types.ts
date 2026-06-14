@@ -40,14 +40,34 @@ export interface Finding {
     reachability: number;
     exposure: number;
     environment: number;
+    ruleWeight: number;
   };
   remediation: {
     available: boolean;
     validated: boolean;
     summary: string;
     diff: string;
+    patchId?: string | null;
+    validationStatus: "passed" | "review" | "failed" | "skipped";
   };
   action?: FeedbackAction;
+}
+
+export interface PatchBundle {
+  id: string;
+  findingId: string;
+  title: string;
+  body: string;
+  commitMessage: string;
+  patch: string;
+  files: string[];
+  checklist: string[];
+  validation: {
+    status: "passed" | "review" | "failed" | "skipped";
+    command?: string | null;
+    durationMs?: number | null;
+    output: string;
+  };
 }
 
 export interface Scan {
@@ -61,6 +81,20 @@ export interface Scan {
   verdict: "pass" | "warn" | "fail";
   failOn: Severity;
   score: number;
+  profile: {
+    languages: Record<string, number>;
+    frameworks: string[];
+    packageManagers: string[];
+    buildSystems: string[];
+    rootMarkers: string[];
+    fileCount: number;
+    loc: number;
+    dependencyCount: number;
+    importCount: number;
+    fingerprint: string;
+  };
+  rulePack: string;
+  warnings: string[];
   summary: {
     critical: number;
     high: number;
@@ -71,5 +105,13 @@ export interface Scan {
   };
   stages: ScanStage[];
   findings: Finding[];
+  patches: PatchBundle[];
 }
 
+export interface RulePackInfo {
+  version: string;
+  rules: number;
+  tunedSignals: number;
+  lastUpdated: string;
+  weights: Record<string, number>;
+}

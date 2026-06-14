@@ -7,19 +7,25 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import tomllib
+import zipfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
+
+import httpx
 
 from . import osv as osv_client
 from .config import ScopeConfig, load_config, path_is_ignored
 from .entropy import high_entropy_tokens
 from .models import (
     Finding,
+    ProjectProfile as ApiProjectProfile,
     Remediation,
     RiskFactors,
     Scan,
@@ -29,7 +35,9 @@ from .models import (
     Severity,
 )
 from .purl import to_purl
+from .remediation import build_patch_bundles
 from .rules import DependencyRule, PatternRule, RulePack, load_rulepack
+from .store import store
 
 SEVERITY_RANK = {
     Severity.low: 0,
@@ -75,6 +83,7 @@ TEXT_EXTENSIONS = {
     ".css",
     ".env",
     ".go",
+    ".gradle",
     ".html",
     ".ini",
     ".java",
@@ -82,6 +91,7 @@ TEXT_EXTENSIONS = {
     ".json",
     ".jsx",
     ".kt",
+    ".kts",
     ".lock",
     ".php",
     ".properties",
@@ -163,6 +173,11 @@ class RepositoryProfile:
     languages: dict[str, int]
     dependencies: list[Dependency] = field(default_factory=list)
     imports: set[str] = field(default_factory=set)
+    frameworks: list[str] = field(default_factory=list)
+    package_managers: list[str] = field(default_factory=list)
+    build_systems: list[str] = field(default_factory=list)
+    root_markers: list[str] = field(default_factory=list)
+    fingerprint: str = ""
 
 
 IMPORT_ALIASES = {
@@ -215,10 +230,76 @@ def _is_github_slug(value: str) -> bool:
     return re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value) is not None
 
 
+def _safe_extract_archive(archive: Path, target: Path) -> Path:
+    target.mkdir(parents=True, exist_ok=True)
+
+    def safe_destination(name: str) -> Path:
+        destination = (target / name).resolve()
+        try:
+            destination.relative_to(target.resolve())
+        except ValueError as exc:
+            raise ValueError(f"Archive contains unsafe path: {name}") from exc
+        return destination
+
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as handle:
+            for member in handle.infolist():
+                safe_destination(member.filename)
+            handle.extractall(target)
+    elif tarfile.is_tarfile(archive):
+        with tarfile.open(archive) as handle:
+            for member in handle.getmembers():
+                safe_destination(member.name)
+                if member.issym() or member.islnk():
+                    raise ValueError("Archive links are not supported.")
+            handle.extractall(target, filter="data")
+    else:
+        raise ValueError("Archive must be ZIP, TAR, TAR.GZ, or TGZ.")
+
+    children = [path for path in target.iterdir() if path.name != "__MACOSX"]
+    if len(children) == 1 and children[0].is_dir():
+        return children[0]
+    return target
+
+
+def _download_archive(url: str, target: Path) -> Path:
+    try:
+        response = httpx.get(url, timeout=30, follow_redirects=True)
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Could not download repository archive: {exc}") from exc
+    if len(response.content) > 100 * 1024 * 1024:
+        raise ValueError("Archive exceeds the 100 MB ingestion limit.")
+    target.write_bytes(response.content)
+    return target
+
+
+def _github_archive_url(repository: str, branch: str) -> str | None:
+    if _is_github_slug(repository):
+        slug = repository
+    else:
+        match = re.match(
+            r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$",
+            repository,
+        )
+        if not match:
+            return None
+        slug = match.group(1)
+    return f"https://codeload.github.com/{slug}/zip/refs/heads/{branch}"
+
+
 def _materialize_repository(repository: str, branch: str, workspace: Path) -> Path:
     candidate = Path(repository).expanduser()
     if candidate.exists() and candidate.is_dir():
         return candidate.resolve()
+    if candidate.exists() and candidate.is_file():
+        return _safe_extract_archive(candidate.resolve(), workspace / "archive")
+
+    if repository.startswith(("https://", "http://")) and re.search(
+        r"\.(zip|tar|tar\.gz|tgz)(?:\?.*)?$", repository, re.I
+    ):
+        archive = _download_archive(repository, workspace / "repository.archive")
+        return _safe_extract_archive(archive, workspace / "archive")
 
     if _is_github_slug(repository):
         clone_url = f"https://github.com/{repository}.git"
@@ -233,12 +314,23 @@ def _materialize_repository(repository: str, branch: str, workspace: Path) -> Pa
     command = ["git", "clone", "--depth", "1", "--branch", branch, clone_url, str(target)]
     try:
         _run(command, timeout=180)
-    except RuntimeError:
+    except (RuntimeError, FileNotFoundError):
         if branch != "main":
-            raise
+            archive_url = _github_archive_url(repository, branch)
+            if not archive_url:
+                raise
+            archive = _download_archive(archive_url, workspace / "repository.zip")
+            return _safe_extract_archive(archive, workspace / "archive")
         if target.exists():
             shutil.rmtree(target)
-        _run(["git", "clone", "--depth", "1", clone_url, str(target)], timeout=180)
+        try:
+            _run(["git", "clone", "--depth", "1", clone_url, str(target)], timeout=180)
+        except (RuntimeError, FileNotFoundError):
+            archive_url = _github_archive_url(repository, branch)
+            if not archive_url:
+                raise
+            archive = _download_archive(archive_url, workspace / "repository.zip")
+            return _safe_extract_archive(archive, workspace / "archive")
     return target
 
 
@@ -302,12 +394,79 @@ def _language_for(path: str) -> str:
     return "Other"
 
 
+def _detect_project_metadata(profile: RepositoryProfile) -> None:
+    names = {Path(source.relative).name for source in profile.source_files}
+    lower_imports = {value.lower() for value in profile.imports}
+    frameworks: set[str] = set()
+    package_managers: set[str] = set()
+    build_systems: set[str] = set()
+
+    framework_imports = {
+        "django": "Django",
+        "fastapi": "FastAPI",
+        "flask": "Flask",
+        "next": "Next.js",
+        "react": "React",
+        "express": "Express",
+        "spring": "Spring",
+        "gin": "Gin",
+        "rails": "Rails",
+    }
+    for token, label in framework_imports.items():
+        if token in lower_imports:
+            frameworks.add(label)
+
+    marker_map = {
+        "requirements.txt": ("pip", None),
+        "pyproject.toml": ("pip", "PEP 517"),
+        "poetry.lock": ("Poetry", "PEP 517"),
+        "Pipfile": ("Pipenv", None),
+        "package.json": ("npm", "Node.js scripts"),
+        "package-lock.json": ("npm", None),
+        "pnpm-lock.yaml": ("pnpm", None),
+        "yarn.lock": ("Yarn", None),
+        "pom.xml": ("Maven", "Maven"),
+        "build.gradle": ("Gradle", "Gradle"),
+        "build.gradle.kts": ("Gradle", "Gradle"),
+        "go.mod": ("Go modules", "Go"),
+        "Cargo.toml": ("Cargo", "Cargo"),
+        "Gemfile": ("Bundler", None),
+    }
+    for marker, (manager, build) in marker_map.items():
+        if marker in names:
+            package_managers.add(manager)
+            if build:
+                build_systems.add(build)
+
+    if any(name.endswith(".csproj") for name in names):
+        package_managers.add("NuGet")
+        build_systems.add("MSBuild")
+    if "Dockerfile" in names:
+        build_systems.add("Docker")
+    if "Makefile" in names:
+        build_systems.add("Make")
+
+    profile.frameworks = sorted(frameworks)
+    profile.package_managers = sorted(package_managers)
+    profile.build_systems = sorted(build_systems)
+    profile.root_markers = sorted(name for name in marker_map if name in names)
+    profile.root_markers.extend(
+        sorted(name for name in names if name.endswith((".csproj", ".sln")))
+    )
+    digest = hashlib.sha256()
+    for source in profile.source_files:
+        digest.update(source.relative.encode())
+        digest.update(hashlib.sha256(source.text.encode()).digest())
+    profile.fingerprint = digest.hexdigest()
+
+
 def _profile_repository(root: Path, ignore: list[str] | None = None) -> RepositoryProfile:
     source_files: list[SourceFile] = []
     file_count = 0
     loc = 0
     languages: dict[str, int] = {}
     ignore = ignore or []
+    seen_content: set[str] = set()
 
     for path in sorted(root.rglob("*")):
         if len(source_files) >= MAX_SOURCE_FILES:
@@ -322,6 +481,10 @@ def _profile_repository(root: Path, ignore: list[str] | None = None) -> Reposito
         text = _read_text(path)
         if text is None:
             continue
+        content_hash = hashlib.sha256(text.encode()).hexdigest()
+        if content_hash in seen_content:
+            continue
+        seen_content.add(content_hash)
         lines = text.splitlines()
         line_count = sum(1 for line in lines if line.strip())
         source_files.append(
@@ -346,6 +509,7 @@ def _profile_repository(root: Path, ignore: list[str] | None = None) -> Reposito
     )
     profile.dependencies = _extract_dependencies(profile)
     profile.imports = _extract_imports(profile)
+    _detect_project_metadata(profile)
     return profile
 
 
@@ -542,6 +706,138 @@ def _extract_package_lock(source: SourceFile) -> list[Dependency]:
     return dependencies
 
 
+def _extract_pom(source: SourceFile) -> list[Dependency]:
+    try:
+        root = ET.fromstring(source.text)
+    except ET.ParseError:
+        return []
+    dependencies: list[Dependency] = []
+    for node in root.findall(".//{*}dependency"):
+        group = node.findtext("{*}groupId", "").strip()
+        artifact = node.findtext("{*}artifactId", "").strip()
+        version = _clean_version(node.findtext("{*}version", ""))
+        if group and artifact and version and not version.startswith("${"):
+            name = f"{group}:{artifact}"
+            dependencies.append(
+                Dependency(
+                    ecosystem="maven",
+                    name=name,
+                    version=version,
+                    file=source.relative,
+                    line=_find_line(source.text, artifact),
+                    source="pom",
+                )
+            )
+    return dependencies
+
+
+def _extract_go_mod(source: SourceFile) -> list[Dependency]:
+    dependencies: list[Dependency] = []
+    in_require = False
+    for index, raw in enumerate(source.text.splitlines(), start=1):
+        line = raw.split("//", 1)[0].strip()
+        if line == "require (":
+            in_require = True
+            continue
+        if in_require and line == ")":
+            in_require = False
+            continue
+        if line.startswith("require "):
+            line = line.removeprefix("require ").strip()
+        elif not in_require:
+            continue
+        parts = line.split()
+        if len(parts) >= 2 and parts[1].startswith("v"):
+            dependencies.append(
+                Dependency(
+                    ecosystem="go",
+                    name=parts[0],
+                    version=parts[1].removeprefix("v"),
+                    file=source.relative,
+                    line=index,
+                    source="go.mod",
+                )
+            )
+    return dependencies
+
+
+def _extract_cargo(source: SourceFile) -> list[Dependency]:
+    try:
+        data = tomllib.loads(source.text)
+    except tomllib.TOMLDecodeError:
+        return []
+    dependencies: list[Dependency] = []
+    for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+        block = data.get(section, {})
+        if not isinstance(block, dict):
+            continue
+        for name, spec in block.items():
+            version = spec if isinstance(spec, str) else spec.get("version", "")
+            cleaned = _clean_version(str(version))
+            if cleaned:
+                dependencies.append(
+                    Dependency(
+                        ecosystem="cargo",
+                        name=str(name),
+                        version=cleaned,
+                        file=source.relative,
+                        line=_find_line(source.text, str(name)),
+                        source=section,
+                    )
+                )
+    return dependencies
+
+
+def _extract_csproj(source: SourceFile) -> list[Dependency]:
+    try:
+        root = ET.fromstring(source.text)
+    except ET.ParseError:
+        return []
+    dependencies: list[Dependency] = []
+    for node in root.findall(".//{*}PackageReference"):
+        name = node.attrib.get("Include") or node.attrib.get("Update")
+        version = node.attrib.get("Version") or node.findtext("{*}Version", "")
+        cleaned = _clean_version(version)
+        if name and cleaned:
+            dependencies.append(
+                Dependency(
+                    ecosystem="nuget",
+                    name=name,
+                    version=cleaned,
+                    file=source.relative,
+                    line=_find_line(source.text, name),
+                    source="csproj",
+                )
+            )
+    return dependencies
+
+
+def _extract_gemfile_lock(source: SourceFile) -> list[Dependency]:
+    dependencies: list[Dependency] = []
+    in_specs = False
+    for index, raw in enumerate(source.text.splitlines(), start=1):
+        if raw.strip() == "specs:":
+            in_specs = True
+            continue
+        if in_specs and raw and not raw.startswith(" "):
+            break
+        if not in_specs:
+            continue
+        match = re.match(r"^\s{4}([A-Za-z0-9_.-]+) \(([^)]+)\)", raw)
+        if match:
+            dependencies.append(
+                Dependency(
+                    ecosystem="rubygems",
+                    name=match.group(1),
+                    version=_clean_version(match.group(2)),
+                    file=source.relative,
+                    line=index,
+                    source="Gemfile.lock",
+                )
+            )
+    return dependencies
+
+
 def _extract_dependencies(profile: RepositoryProfile) -> list[Dependency]:
     dependencies: list[Dependency] = []
     for source in profile.source_files:
@@ -554,6 +850,16 @@ def _extract_dependencies(profile: RepositoryProfile) -> list[Dependency]:
             dependencies.extend(_extract_package_json(source))
         elif name == "package-lock.json":
             dependencies.extend(_extract_package_lock(source))
+        elif name == "pom.xml":
+            dependencies.extend(_extract_pom(source))
+        elif name == "go.mod":
+            dependencies.extend(_extract_go_mod(source))
+        elif name == "Cargo.toml":
+            dependencies.extend(_extract_cargo(source))
+        elif name.endswith(".csproj"):
+            dependencies.extend(_extract_csproj(source))
+        elif name == "Gemfile.lock":
+            dependencies.extend(_extract_gemfile_lock(source))
     return dependencies
 
 
@@ -580,6 +886,21 @@ def _extract_imports(profile: RepositoryProfile) -> set[str]:
                 value = (match.group(1) or match.group(2) or "").split("/")[0]
                 if value and not value.startswith("."):
                     imports.add(value.lower())
+        elif suffix == ".java":
+            for match in re.finditer(r"^\s*import\s+([A-Za-z0-9_.]+)", source.text, re.M):
+                imports.add(match.group(1).split(".")[0].lower())
+        elif suffix == ".go":
+            for match in re.finditer(r'"([^"]+)"', source.text):
+                imports.add(match.group(1).split("/")[0].lower())
+        elif suffix == ".rs":
+            for match in re.finditer(r"^\s*(?:use|extern\s+crate)\s+([A-Za-z0-9_]+)", source.text, re.M):
+                imports.add(match.group(1).lower())
+        elif suffix == ".cs":
+            for match in re.finditer(r"^\s*using\s+([A-Za-z0-9_.]+)", source.text, re.M):
+                imports.add(match.group(1).split(".")[0].lower())
+        elif suffix == ".rb":
+            for match in re.finditer(r"""require\s+["']([^"']+)["']""", source.text):
+                imports.add(match.group(1).split("/")[0].lower())
     return imports
 
 
@@ -1259,6 +1580,28 @@ def _dedupe_findings(findings: list[Finding]) -> list[Finding]:
     )[:300]
 
 
+def _apply_rule_weights(findings: list[Finding], weights: dict[str, float]) -> None:
+    for finding in findings:
+        weight = weights.get(finding.rule_id, 1.0)
+        finding.factors.rule_weight = weight
+        finding.score = round(min(10.0, max(0.1, finding.score * weight)), 1)
+
+
+def _api_profile(profile: RepositoryProfile) -> ApiProjectProfile:
+    return ApiProjectProfile(
+        languages=profile.languages,
+        frameworks=profile.frameworks,
+        package_managers=profile.package_managers,
+        build_systems=profile.build_systems,
+        root_markers=profile.root_markers,
+        file_count=profile.file_count,
+        loc=profile.loc,
+        dependency_count=len(profile.dependencies),
+        import_count=len(profile.imports),
+        fingerprint=profile.fingerprint,
+    )
+
+
 def _language_summary(profile: RepositoryProfile) -> str:
     if not profile.languages:
         return "No supported source files found"
@@ -1295,7 +1638,8 @@ def _make_stages(
     osv_count: int,
 ) -> list[ScanStage]:
     reachable = sum(finding.reachable for finding in findings)
-    fix_ready = sum(finding.remediation.validated for finding in findings)
+    fix_ready = sum(finding.remediation.patch_id is not None for finding in findings)
+    validated = sum(finding.remediation.validated for finding in findings)
     return [
         _stage(
             1,
@@ -1340,8 +1684,8 @@ def _make_stages(
             5,
             "Remediation Guidance",
             "Remediation",
-            "PatchHint[]",
-            f"{fix_ready} fixes are mechanically safe suggestions",
+            "PatchBundle[]",
+            f"{fix_ready} patches generated; {validated} passed validation",
             durations[4],
         ),
         _stage(
@@ -1396,6 +1740,10 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
     created_at = now or datetime.now(timezone.utc)
     timings: list[int] = []
     osv_count = 0
+    warnings: list[str] = []
+    patches = []
+    api_profile: ApiProjectProfile | None = None
+    effective_rule_pack = ""
 
     with tempfile.TemporaryDirectory(prefix="securescope-") as temp_dir:
         workspace = Path(temp_dir)
@@ -1403,9 +1751,16 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
         start = time.perf_counter()
         root = _materialize_repository(request.repository, request.branch, workspace)
         config = load_config(root)
-        offline = config.osv_offline or os.environ.get("SECURESCOPE_OFFLINE") == "1"
+        offline = (
+            request.offline
+            or config.osv_offline
+            or os.environ.get("SECURESCOPE_OFFLINE") == "1"
+        )
         rulepack = load_rulepack(root)
+        learned = store.rule_pack()
+        effective_rule_pack = f"{rulepack.version}+learn.{learned.version.rsplit('.', 1)[-1]}"
         profile = _profile_repository(root, config.ignore)
+        api_profile = _api_profile(profile)
         commit = _resolve_commit(root, profile)
         timings.append(round((time.perf_counter() - start) * 1000))
 
@@ -1439,11 +1794,25 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
         start = time.perf_counter()
         findings = _apply_suppressions(findings, config)
         findings = _dedupe_findings(findings)
+        _apply_rule_weights(findings, learned.weights)
         timings.append(round((time.perf_counter() - start) * 1000))
 
         start = time.perf_counter()
-        fix_ready = sum(finding.remediation.validated for finding in findings)
-        _ = fix_ready
+        validate_patches = (
+            request.validate_patches
+            or os.environ.get("SECURESCOPE_VALIDATE_PATCHES") == "1"
+        )
+        patches = build_patch_bundles(
+            root,
+            findings,
+            validate=validate_patches,
+            validation_command=config.validation_command,
+        )
+        if not validate_patches and patches:
+            warnings.append(
+                "Patches were generated but not executed. Enable validatePatches "
+                "or SECURESCOPE_VALIDATE_PATCHES=1 for local validation."
+            )
         timings.append(round((time.perf_counter() - start) * 1000))
 
         start = time.perf_counter()
@@ -1456,7 +1825,9 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
             medium=counts[Severity.medium],
             low=counts[Severity.low],
             reachable=sum(finding.reachable for finding in findings),
-            fix_ready=sum(finding.remediation.validated for finding in findings),
+            fix_ready=sum(
+                finding.remediation.patch_id is not None for finding in findings
+            ),
         )
         verdict = _scan_verdict(findings, request.fail_on)
         timings.append(round((time.perf_counter() - start) * 1000))
@@ -1465,12 +1836,21 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
         score = _scan_score(summary)
         timings.append(round((time.perf_counter() - start) * 1000))
 
-        stages = _make_stages(profile, findings, timings, verdict, rulepack, osv_count)
+        stage_rulepack = RulePack(
+            version=effective_rule_pack,
+            dependency_rules=rulepack.dependency_rules,
+            pattern_rules=rulepack.pattern_rules,
+        )
+        stages = _make_stages(
+            profile, findings, timings, verdict, stage_rulepack, osv_count
+        )
 
     elapsed_ms = sum(stage.duration_ms or 0 for stage in stages)
     scan_id = hashlib.sha256(
         f"{request.repository}:{request.branch}:{commit}:{created_at.isoformat()}".encode()
     ).hexdigest()[:12].upper()
+    if api_profile is None:
+        raise RuntimeError("Repository profiling did not complete.")
 
     return Scan(
         id=f"scan_{scan_id}",
@@ -1483,7 +1863,11 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
         verdict=verdict,  # type: ignore[arg-type]
         fail_on=request.fail_on,
         score=score,
+        profile=api_profile,
+        rule_pack=effective_rule_pack,
+        warnings=warnings,
         summary=summary,
         stages=stages,
         findings=findings,
+        patches=patches,
     )

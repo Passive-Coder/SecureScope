@@ -23,7 +23,7 @@ except Exception:  # pragma: no cover
 
 
 CONFIG_NAMES = ("securescope.yml", "securescope.yaml", ".securescope.yml")
-IGNORE_NAME = ".securescopeignore"
+IGNORE_NAMES = (".gitignore", ".securescopeignore")
 SUPPRESS_PATHS = (".securescope/suppress.yml", ".securescope/suppress.yaml", "suppress.yml")
 
 VALID_FAIL_ON = {"critical", "high", "medium", "low", "none"}
@@ -96,6 +96,7 @@ class ScopeConfig:
     osv_offline: bool = False
     entropy_threshold: float = 4.5
     paths_excluded: list[str] = field(default_factory=list)
+    validation_command: str | None = None
 
     def is_suppressed(self, *, rule_id: str, file: str) -> Suppression | None:
         for suppression in self.suppressions:
@@ -112,14 +113,15 @@ def _read(path: Path) -> str | None:
 
 
 def load_ignore_patterns(root: Path) -> list[str]:
-    text = _read(root / IGNORE_NAME)
-    if not text:
-        return []
     patterns: list[str] = []
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if line:
-            patterns.append(line)
+    for name in IGNORE_NAMES:
+        text = _read(root / name)
+        if not text:
+            continue
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if line and not line.startswith("!"):
+                patterns.append(line)
     return patterns
 
 
@@ -170,6 +172,9 @@ def load_config(root: Path) -> ScopeConfig:
             threshold = scan.get("entropy_threshold")
             if isinstance(threshold, (int, float)):
                 config.entropy_threshold = float(threshold)
+            validation_command = scan.get("validation_command")
+            if isinstance(validation_command, str) and validation_command.strip():
+                config.validation_command = validation_command.strip()
         break
 
     config.ignore.extend(load_ignore_patterns(root))

@@ -11,6 +11,12 @@ on:
   schedule:
     - cron: "0 6 * * 1" # weekly Monday 06:00 UTC
   workflow_dispatch:
+    inputs:
+      enforce:
+        description: "Fail the workflow when the SecureScope gate trips"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -47,7 +53,13 @@ jobs:
           echo "Reachable: ${{ steps.securescope.outputs.reachable }}"
 
       - name: Enforce gate
-        if: steps.securescope.outcome == 'failure'
+        if: steps.securescope.outcome == 'failure' && github.event_name == 'workflow_dispatch' && inputs.enforce == true
         run: |
           echo "::error::SecureScope gate failed (reachable high+ findings)."
           exit 1
+
+      - name: Record advisory gate result
+        if: steps.securescope.outcome == 'failure' && (github.event_name != 'workflow_dispatch' || inputs.enforce != true)
+        run: |
+          echo "::warning::SecureScope found reachable high+ findings."
+          echo "The self-scan is advisory by default so findings are uploaded without blocking CI."

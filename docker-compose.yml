@@ -27,12 +27,14 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.web
+      args:
+        API_PROXY_URL: http://api:8000
     image: securescope-web:dev
     ports:
       - "3000:3000"
     environment:
-      # Browser-side calls go to the host-published API port.
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      API_PROXY_URL: http://api:8000
+      NEXT_PUBLIC_API_URL: /api
     depends_on:
       - api
     restart: unless-stopped

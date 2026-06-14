@@ -38,6 +38,8 @@ class ScanRequest(ApiModel):
     repository: str = Field(min_length=3, max_length=240)
     branch: str = Field(default="main", min_length=1, max_length=120)
     fail_on: Severity = Severity.high
+    offline: bool = False
+    validate_patches: bool = False
 
     @field_validator("repository")
     @classmethod
@@ -51,6 +53,7 @@ class ScanRequest(ApiModel):
 class FindingActionRequest(ApiModel):
     action: FeedbackAction
     reason: str | None = Field(default=None, max_length=500)
+    actor: str = Field(default="developer", min_length=1, max_length=120)
 
 
 class RiskFactors(ApiModel):
@@ -58,6 +61,7 @@ class RiskFactors(ApiModel):
     reachability: float
     exposure: float
     environment: float
+    rule_weight: float = 1.0
 
 
 class Remediation(ApiModel):
@@ -65,6 +69,8 @@ class Remediation(ApiModel):
     validated: bool
     summary: str
     diff: str
+    patch_id: str | None = None
+    validation_status: Literal["passed", "review", "failed", "skipped"] = "review"
 
 
 class Finding(ApiModel):
@@ -110,6 +116,38 @@ class ScanSummary(ApiModel):
     fix_ready: int
 
 
+class ProjectProfile(ApiModel):
+    languages: dict[str, int]
+    frameworks: list[str]
+    package_managers: list[str]
+    build_systems: list[str]
+    root_markers: list[str]
+    file_count: int
+    loc: int
+    dependency_count: int
+    import_count: int
+    fingerprint: str
+
+
+class PatchValidation(ApiModel):
+    status: Literal["passed", "review", "failed", "skipped"]
+    command: str | None = None
+    duration_ms: int | None = None
+    output: str = ""
+
+
+class PatchBundle(ApiModel):
+    id: str
+    finding_id: str
+    title: str
+    body: str
+    commit_message: str
+    patch: str
+    files: list[str]
+    checklist: list[str]
+    validation: PatchValidation
+
+
 class Scan(ApiModel):
     id: str
     repository: str
@@ -121,17 +159,31 @@ class Scan(ApiModel):
     verdict: Literal["pass", "warn", "fail"]
     fail_on: Severity
     score: int
+    profile: ProjectProfile
+    rule_pack: str
+    warnings: list[str] = Field(default_factory=list)
     summary: ScanSummary
     stages: list[ScanStage]
     findings: list[Finding]
+    patches: list[PatchBundle] = Field(default_factory=list)
 
 
 class FeedbackRecord(ApiModel):
     finding_id: str
+    rule_id: str
     action: FeedbackAction
+    actor: str = "developer"
     reason: str | None
     recorded_at: datetime
     next_rule_pack: str
+    applied: bool = False
+
+
+class LearningRun(ApiModel):
+    processed: int
+    updated_rules: int
+    rule_pack: str
+    weights: dict[str, float]
 
 
 class RulePack(ApiModel):
@@ -139,4 +191,4 @@ class RulePack(ApiModel):
     rules: int
     tuned_signals: int
     last_updated: datetime
-
+    weights: dict[str, float] = Field(default_factory=dict)
