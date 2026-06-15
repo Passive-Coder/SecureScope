@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -11,6 +11,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pre-commit:
+    name: Pre-commit (hygiene + lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      - run: pip install pre-commit
+      - name: Run pre-commit hooks
+        # tsc typecheck, next build, and pytest are gated by the dedicated
+        # frontend/backend jobs below, so skip those system hooks here and let
+        # this job own file hygiene + Python lint.
+        env:
+          SKIP: tsc-typecheck,next-build,backend-tests
+        run: pre-commit run --all-files --show-diff-on-failure
+
   backend:
     name: Backend (pytest)
     runs-on: ubuntu-latest

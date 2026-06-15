@@ -1,0 +1,79 @@
+# Pre-commit hooks for SecureScope.
+#
+# Setup (once per clone):
+#   pip install pre-commit            # or: pipx install pre-commit
+#   pre-commit install                # run fast checks on every `git commit`
+#   pre-commit install --hook-type pre-push   # build + tests before `git push`
+#
+# Run everything on demand:
+#   pre-commit run --all-files
+#
+# The exact same hooks gate every push / pull request in CI
+# (.github/workflows/ci.yml -> the `pre-commit` job), so a clean local
+# commit is a clean CI run.
+#
+# Stages:
+#   commit  -> file hygiene, Python lint (ruff), frontend typecheck (tsc).
+#   push    -> production `next build` and the offline backend test suite,
+#              i.e. the "is this production compatible?" gate.
+default_install_hook_types: [pre-commit, pre-push]
+exclude: |
+  (?x)^(
+    backend/\.vendor/|
+    node_modules/|
+    \.next/|
+    outputs/|
+    .*\.tsbuildinfo$
+  )
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: detect-private-key
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+      - id: check-yaml
+        # Helm chart templates use Go templating ({{ ... }}) and are not
+        # valid standalone YAML, so they are excluded from the syntax check.
+        exclude: ^deploy/helm/.*templates/.*\.(yaml|yml)$
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.9.6
+    hooks:
+      - id: ruff
+        name: ruff (Python lint)
+        args: ["--fix"]
+
+  - repo: local
+    hooks:
+      - id: tsc-typecheck
+        name: tsc --noEmit (frontend typecheck)
+        entry: npm run lint
+        language: system
+        files: \.(ts|tsx)$
+        pass_filenames: false
+
+      - id: next-build
+        name: next build (production build)
+        entry: npm run build
+        language: system
+        files: \.(ts|tsx|css|mjs|json)$
+        pass_filenames: false
+        stages: [pre-push]
+
+      - id: backend-tests
+        name: pytest (backend, offline)
+        entry: npm run test:api
+        language: system
+        files: \.py$
+        pass_filenames: false
+        stages: [pre-push]

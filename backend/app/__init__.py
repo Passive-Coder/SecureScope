@@ -1,2 +1,1 @@
 """SecureScope API package."""
-

@@ -135,4 +135,3 @@ export function MenuIcon(props: IconProps) {
     </IconBase>
   );
 }
-

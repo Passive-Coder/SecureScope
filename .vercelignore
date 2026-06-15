@@ -1,0 +1,27 @@
+# Only the Next.js dashboard (app/, components/, lib/, public/) is built on
+# Vercel. Everything below is backend, tooling, or local artifacts that would
+# only bloat and slow the upload. The FastAPI backend deploys to Railway.
+
+# Python backend + vendored deps + local virtualenvs
+backend/
+.venv/
+.venv-1/
+
+# Build artifacts and caches (Vercel builds fresh)
+.next/
+*.tsbuildinfo
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+
+# Non-frontend delivery shapes and local scan output
+action/
+deploy/
+integrations/
+outputs/
+*.sarif
+
+# Docker / compose (not used by the Vercel build)
+Dockerfile.web
+docker-compose.yml
+.dockerignore
