@@ -1192,7 +1192,7 @@ export function SecureScopeApp() {
                   <p>Import and sink evidence confirmed</p>
                 </article>
                 <article>
-                  <span>Fix-ready</span>
+                  <span>Fix-ready-bsdk</span>
                   <strong>{displayScan.summary.fixReady}</strong>
                   <div className="fix-bars">
                     <i />
