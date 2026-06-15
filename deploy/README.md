@@ -47,8 +47,9 @@ helm template securescope deploy/helm/securescope
 
 ## 4. SaaS (Vercel + Railway)
 
-- **Frontend → Vercel.** `vercel.json` configures the Next.js build. Set the
-  `securescope_api_url` env/secret to your API URL.
+- **Frontend → Vercel.** `vercel.json` configures the Next.js build. Import the
+  repo in Vercel (Git-connected, so each push gets a preview deployment) and set
+  the `NEXT_PUBLIC_API_URL` environment variable to your API URL.
 - **Backend → Railway.** `railway.json` builds `backend/Dockerfile` and runs
   the API with a `/health` healthcheck. Add Redis/Postgres plugins and set
   `REDIS_URL` / `DATABASE_URL`.
