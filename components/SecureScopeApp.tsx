@@ -20,6 +20,7 @@ import type {
   ScanStage,
   Severity,
 } from "@/lib/types";
+import { GoogleLogin } from "@/components/GoogleLogin";
 import {
   AlertIcon,
   BranchIcon,
@@ -51,6 +52,13 @@ const severityOrder: Record<Severity, number> = {
   high: 1,
   medium: 2,
   low: 3,
+};
+
+const feedbackLabels: Record<FeedbackAction, string> = {
+  accepted: "Accepted",
+  rejected: "Rejected",
+  suppressed: "Suppressed",
+  snoozed: "Snoozed",
 };
 
 const scanStagePreview: ScanStage[] = [
@@ -255,6 +263,9 @@ function StagePipeline({
   activeStage: number;
   onSelect: (stage: number) => void;
 }) {
+  const [showLog, setShowLog] = useState(false);
+  const currentStage = scan.stages[activeStage - 1] ?? scan.stages[0];
+
   return (
     <section className="pipeline-section">
       <div className="section-heading">
@@ -262,8 +273,13 @@ function StagePipeline({
           <span className="eyebrow">7-stage pipeline</span>
           <h2>Every finding has a traceable path.</h2>
         </div>
-        <button className="text-button" type="button">
-          View run log <ChevronIcon />
+        <button
+          className="text-button"
+          type="button"
+          onClick={() => setShowLog((value) => !value)}
+          aria-expanded={showLog}
+        >
+          {showLog ? "Hide run log" : "View run log"} <ChevronIcon />
         </button>
       </div>
       <div className="pipeline">
@@ -296,11 +312,23 @@ function StagePipeline({
           {String(activeStage).padStart(2, "0")}
         </span>
         <div>
-          <strong>{scan.stages[activeStage - 1].name}</strong>
-          <p>{scan.stages[activeStage - 1].detail}</p>
+          <strong>{currentStage.name}</strong>
+          <p>{currentStage.detail}</p>
         </div>
-        <span>{formatDuration(scan.stages[activeStage - 1].durationMs)}</span>
+        <span>{formatDuration(currentStage.durationMs)}</span>
       </div>
+      {showLog && (
+        <ol className="run-log">
+          {scan.stages.map((stage) => (
+            <li key={stage.number}>
+              <span>{String(stage.number).padStart(2, "0")}</span>
+              <strong>{stage.shortName}</strong>
+              <p>{stage.detail}</p>
+              <code>{formatDuration(stage.durationMs)}</code>
+            </li>
+          ))}
+        </ol>
+      )}
     </section>
   );
 }
@@ -357,6 +385,8 @@ function ReportsWorkspace({
   scan: Scan;
   history: Scan[];
 }) {
+  const hasScan = scan.id !== emptyScan.id;
+
   function downloadPatch(patch: PatchBundle) {
     const blob = new Blob([patch.patch], { type: "text/x-diff" });
     const url = URL.createObjectURL(blob);
@@ -370,20 +400,30 @@ function ReportsWorkspace({
   return (
     <section className="reports-workspace">
       <div className="report-actions">
-        {(["sarif", "json", "csv"] as const).map((format) => (
-          <a
-            key={format}
-            href={reportUrl(scan.id, format)}
-            target="_blank"
-            rel="noreferrer"
-          >
-            <ReportIcon />
-            <span>
-              <strong>{format.toUpperCase()}</strong>
-              Download the current evidence set
-            </span>
-          </a>
-        ))}
+        {(["sarif", "json", "csv"] as const).map((format) =>
+          hasScan ? (
+            <a
+              key={format}
+              href={reportUrl(scan.id, format)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <ReportIcon />
+              <span>
+                <strong>{format.toUpperCase()}</strong>
+                Download the current evidence set
+              </span>
+            </a>
+          ) : (
+            <button key={format} type="button" disabled>
+              <ReportIcon />
+              <span>
+                <strong>{format.toUpperCase()}</strong>
+                Run a scan before exporting
+              </span>
+            </button>
+          ),
+        )}
       </div>
       <div className="workspace-grid">
         <div className="patch-list">
@@ -415,20 +455,24 @@ function ReportsWorkspace({
             <span className="eyebrow">Run history</span>
             <h2>Recent repository scans</h2>
           </div>
-          {history.slice(0, 8).map((item) => (
-            <article key={item.id}>
-              <div>
-                <strong>{item.repository}</strong>
-                <code>
-                  {item.branch} · {item.commit}
-                </code>
-              </div>
-              <span>{item.score}/100</span>
-              <b className={`history-verdict history-${item.verdict}`}>
-                {item.verdict}
-              </b>
-            </article>
-          ))}
+          {history.length === 0 ? (
+            <p className="workspace-empty">No scan history yet.</p>
+          ) : (
+            history.slice(0, 8).map((item) => (
+              <article key={item.id}>
+                <div>
+                  <strong>{item.repository}</strong>
+                  <code>
+                    {item.branch} · {item.commit}
+                  </code>
+                </div>
+                <span>{item.score}/100</span>
+                <b className={`history-verdict history-${item.verdict}`}>
+                  {item.verdict}
+                </b>
+              </article>
+            ))
+          )}
         </div>
       </div>
     </section>
@@ -439,10 +483,12 @@ function RulePackWorkspace({
   info,
   onLearn,
   learning,
+  message,
 }: {
   info: RulePackInfo | null;
   onLearn: () => void;
   learning: boolean;
+  message: string;
 }) {
   const weights = Object.entries(info?.weights ?? {}).sort((a, b) =>
     a[0].localeCompare(b[0]),
@@ -462,10 +508,16 @@ function RulePackWorkspace({
           <span>Feedback signals</span>
           <strong>{info?.tunedSignals ?? 0}</strong>
         </div>
-        <button className="primary-button" type="button" onClick={onLearn}>
+        <button
+          className="primary-button"
+          type="button"
+          onClick={onLearn}
+          disabled={learning}
+        >
           {learning ? "Aggregating..." : "Run learning cycle"}
         </button>
       </div>
+      {message && <p className="learning-note">{message}</p>}
       <div className="weight-table">
         <div className="workspace-title">
           <span className="eyebrow">Learned weights</span>
@@ -585,6 +637,7 @@ function FindingsTable({
                     <span>
                       {finding.id} · {finding.package}{" "}
                       {finding.installedVersion}
+                      {finding.action ? ` · ${feedbackLabels[finding.action]}` : ""}
                     </span>
                   </button>
                 </td>
@@ -631,10 +684,14 @@ function FindingInspector({
   finding,
   onClose,
   onAction,
+  feedbackPending,
+  feedbackMessage,
 }: {
   finding: Finding;
   onClose: () => void;
   onAction: (action: FeedbackAction) => void;
+  feedbackPending: boolean;
+  feedbackMessage: string;
 }) {
   const [tab, setTab] = useState<"context" | "patch">("context");
   return (
@@ -643,6 +700,9 @@ function FindingInspector({
         <div>
           <span>{finding.id}</span>
           <SeverityBadge severity={finding.severity} />
+          {finding.action && (
+            <b className="decision-chip">{feedbackLabels[finding.action]}</b>
+          )}
         </div>
         <button type="button" onClick={onClose} aria-label="Close inspector">
           <CloseIcon />
@@ -765,30 +825,37 @@ function FindingInspector({
         )}
       </div>
       <footer>
+        {feedbackMessage && (
+          <p className="feedback-status">{feedbackMessage}</p>
+        )}
         <button
-          className="secondary-button"
+          className={`secondary-button ${finding.action === "rejected" ? "is-active" : ""}`}
           type="button"
+          disabled={feedbackPending}
           onClick={() => onAction("rejected")}
         >
           Reject
         </button>
         <button
-          className="secondary-button"
+          className={`secondary-button ${finding.action === "snoozed" ? "is-active" : ""}`}
           type="button"
+          disabled={feedbackPending}
           onClick={() => onAction("snoozed")}
         >
           Snooze
         </button>
         <button
-          className="secondary-button"
+          className={`secondary-button ${finding.action === "suppressed" ? "is-active" : ""}`}
           type="button"
+          disabled={feedbackPending}
           onClick={() => onAction("suppressed")}
         >
           Suppress
         </button>
         <button
-          className="primary-button"
+          className={`primary-button ${finding.action === "accepted" ? "is-active" : ""}`}
           type="button"
+          disabled={feedbackPending}
           onClick={() => onAction("accepted")}
         >
           Accept fix
@@ -952,6 +1019,9 @@ export function SecureScopeApp() {
   const [history, setHistory] = useState<Scan[]>([]);
   const [rulePack, setRulePack] = useState<RulePackInfo | null>(null);
   const [learning, setLearning] = useState(false);
+  const [learningMessage, setLearningMessage] = useState("");
+  const [feedbackPending, setFeedbackPending] = useState(false);
+  const [feedbackMessage, setFeedbackMessage] = useState("");
 
   useEffect(() => {
     Promise.all([getLatestScan(), listScans(), getRulePack()])
@@ -972,6 +1042,10 @@ export function SecureScopeApp() {
         );
       });
   }, []);
+
+  useEffect(() => {
+    setFeedbackMessage("");
+  }, [selectedFinding?.id]);
 
   async function launchScan(input: {
     repository: string;
@@ -998,6 +1072,11 @@ export function SecureScopeApp() {
       setSelectedFinding(next.findings[0] ?? null);
       setActiveStage(4);
       setDialogOpen(false);
+      try {
+        setRulePack(await getRulePack());
+      } catch {
+        // The scan result is still useful if the optional rule-pack refresh fails.
+      }
     } catch (error) {
       setScanError(
         error instanceof Error
@@ -1013,13 +1092,19 @@ export function SecureScopeApp() {
 
   async function handleLearning() {
     setLearning(true);
+    setLearningMessage("");
     try {
-      setRulePack(await runLearning());
+      const nextPack = await runLearning();
+      setRulePack(nextPack);
+      setLearningMessage(
+        "Learning cycle complete. New rule weights apply to the next scan.",
+      );
       setLoadError("");
     } catch (error) {
       setLoadError(
         error instanceof Error ? error.message : "Learning run failed.",
       );
+      setLearningMessage("Learning failed. Check the API connection.");
     } finally {
       setLearning(false);
     }
@@ -1028,6 +1113,8 @@ export function SecureScopeApp() {
   async function handleFeedback(action: FeedbackAction) {
     if (!selectedFinding || !scan) return;
     const id = selectedFinding.id;
+    setFeedbackPending(true);
+    setFeedbackMessage(`Saving ${feedbackLabels[action].toLowerCase()} decision...`);
     setScan((current) => ({
       ...(current ?? emptyScan),
       findings: (current ?? emptyScan).findings.map((finding) =>
@@ -1040,8 +1127,13 @@ export function SecureScopeApp() {
     try {
       await sendFeedback(id, action);
       setRulePack(await getRulePack());
+      setFeedbackMessage(
+        `${feedbackLabels[action]} recorded. Run learning to update future ranking.`,
+      );
     } catch {
-      // The local UI keeps the action visible when the optional API is offline.
+      setFeedbackMessage("Decision shown locally, but the API did not save it.");
+    } finally {
+      setFeedbackPending(false);
     }
   }
 
@@ -1088,6 +1180,7 @@ export function SecureScopeApp() {
             <ChevronIcon />
           </div>
           <div className="topbar-actions">
+            <GoogleLogin />
             <span className="last-scan">
               {scan ? `Last scan ${relativeTime(displayScan.completedAt)}` : "No scans yet"}
             </span>
@@ -1192,7 +1285,7 @@ export function SecureScopeApp() {
                   <p>Import and sink evidence confirmed</p>
                 </article>
                 <article>
-                  <span>Fix-ready-bsdk</span>
+                  <span>Fix-ready</span>
                   <strong>{displayScan.summary.fixReady}</strong>
                   <div className="fix-bars">
                     <i />
@@ -1205,9 +1298,9 @@ export function SecureScopeApp() {
                 </article>
                 <article className="trend-card">
                   <div>
-                    <span>Evidence set</span>
-                    <strong>{displayScan.findings.length}</strong>
-                    <p>Real file and line findings</p>
+                    <span>CI/CD gate</span>
+                    <strong>On</strong>
+                    <p>GitHub Action self-scan uploads SARIF</p>
                   </div>
                 </article>
               </section>
@@ -1275,6 +1368,7 @@ export function SecureScopeApp() {
                 info={rulePack}
                 onLearn={handleLearning}
                 learning={learning}
+                message={learningMessage}
               />
             </>
           )}
@@ -1285,6 +1379,8 @@ export function SecureScopeApp() {
           finding={selectedFinding}
           onClose={() => setSelectedFinding(null)}
           onAction={handleFeedback}
+          feedbackPending={feedbackPending}
+          feedbackMessage={feedbackMessage}
         />
       )}
       <ScanDialog

@@ -63,6 +63,17 @@ def test_pattern_rules_and_sarif(tmp_path: Path) -> None:
     assert len(sarif["runs"][0]["results"]) == len(scan.findings)
 
 
+def test_example_api_keys_are_not_reported_as_secrets(tmp_path: Path) -> None:
+    (tmp_path / "settings.py").write_text(
+        'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n'
+        'API_KEY_HEADER_NAME = "X-API-Key"\n',
+        encoding="utf-8",
+    )
+    scan = build_scan(ScanRequest(repository=str(tmp_path), branch="main", fail_on="high"))
+
+    assert not any(finding.cwe == "CWE-798" for finding in scan.findings)
+
+
 def test_securescopeignore_excludes_paths(tmp_path: Path) -> None:
     (tmp_path / "requirements.txt").write_text("jinja2==3.1.2\n")
     (tmp_path / ".securescopeignore").write_text("vendored.py\n")

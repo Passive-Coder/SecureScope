@@ -13,6 +13,10 @@ __pycache__/
 # `next build`, so it must not be tracked (matches create-next-app default).
 next-env.d.ts
 .DS_Store
+# Local env files (hold secrets: AUTH_SECRET, Google client secret) - never commit
+.env
+.env.local
+.env*.local
 outputs/
 securescope.sarif
 .vercel

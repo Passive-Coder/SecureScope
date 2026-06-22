@@ -3,9 +3,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app import pipeline as pipeline_module
 from app.main import app
-from app.models import ScanRequest
+from app.models import FeedbackAction, ScanRequest
 from app.pipeline import build_scan
+from app.store import ScanStore
 
 client = TestClient(app)
 
@@ -90,6 +92,38 @@ def test_api_scan_and_feedback_flow(tmp_path: Path) -> None:
     )
     assert feedback.status_code == 200
     assert feedback.json()["action"] == "accepted"
+
+
+def test_learning_weights_affect_future_scan_scores(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    write_vulnerable_repo(repo)
+    local_store = ScanStore(tmp_path / "learn.db")
+    monkeypatch.setattr(pipeline_module, "store", local_store)
+
+    request = ScanRequest(repository=str(repo), branch="main", fail_on="high")
+    first = build_scan(request, now=datetime(2026, 6, 7, tzinfo=timezone.utc))
+    target = next(
+        finding
+        for finding in first.findings
+        if finding.rule_id == "SS-SCA-PY-JINJA2-001"
+    )
+
+    local_store.add(first)
+    assert local_store.record_action(target.id, FeedbackAction.rejected, None)
+    learning = local_store.run_learning()
+    second = build_scan(request, now=datetime(2026, 6, 8, tzinfo=timezone.utc))
+    updated = next(
+        finding
+        for finding in second.findings
+        if finding.rule_id == target.rule_id
+    )
+
+    assert learning.weights[target.rule_id] < 1.0
+    assert updated.factors.rule_weight == learning.weights[target.rule_id]
+    assert updated.score < target.score
 
 
 def test_repository_validation_rejects_control_characters() -> None:

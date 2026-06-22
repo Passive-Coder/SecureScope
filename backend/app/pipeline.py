@@ -1293,6 +1293,8 @@ def _pattern_findings(
                 continue
             if rule.mask and isinstance(matched, re.Match):
                 secret = matched.group(0)
+                if _looks_like_placeholder(secret, line):
+                    continue
                 evidence = line.replace(secret, _mask_secret(secret)).strip()
             else:
                 evidence = line.strip()
@@ -1679,15 +1681,9 @@ def _apply_suppressions(
     ]
 
 
-def _dedupe_findings(findings: list[Finding]) -> list[Finding]:
-    deduped: dict[tuple[str, str, int], Finding] = {}
-    for finding in findings:
-        key = (finding.rule_id, finding.file, finding.line)
-        current = deduped.get(key)
-        if current is None or finding.score > current.score:
-            deduped[key] = finding
+def _sort_findings(findings: list[Finding]) -> list[Finding]:
     return sorted(
-        deduped.values(),
+        findings,
         key=lambda finding: (
             SEVERITY_RANK[finding.severity],
             finding.score,
@@ -1695,7 +1691,17 @@ def _dedupe_findings(findings: list[Finding]) -> list[Finding]:
             finding.id,
         ),
         reverse=True,
-    )[:300]
+    )
+
+
+def _dedupe_findings(findings: list[Finding]) -> list[Finding]:
+    deduped: dict[tuple[str, str, int], Finding] = {}
+    for finding in findings:
+        key = (finding.rule_id, finding.file, finding.line)
+        current = deduped.get(key)
+        if current is None or finding.score > current.score:
+            deduped[key] = finding
+    return _sort_findings(list(deduped.values()))[:300]
 
 
 def _apply_rule_weights(findings: list[Finding], weights: dict[str, float]) -> None:
@@ -1913,6 +1919,7 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
         findings = _apply_suppressions(findings, config)
         findings = _dedupe_findings(findings)
         _apply_rule_weights(findings, learned.weights)
+        findings = _sort_findings(findings)
         timings.append(round((time.perf_counter() - start) * 1000))
 
         start = time.perf_counter()

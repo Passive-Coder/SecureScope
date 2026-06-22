@@ -293,6 +293,85 @@ pre {
   font-size: 11px;
 }
 
+.google-signin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 160ms ease, box-shadow 160ms ease;
+}
+
+.google-signin-btn:hover {
+  background: #faf9f5;
+  box-shadow: 0 1px 3px rgba(21, 22, 18, 0.1);
+}
+
+.user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: #fff;
+}
+
+.user-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.user-avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--olive);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.user-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-signout {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.user-signout:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+
 .primary-button,
 .secondary-button {
   display: inline-flex;
@@ -329,9 +408,21 @@ pre {
   transform: translateY(2px);
 }
 
+.primary-button:disabled,
+.secondary-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  transform: none;
+}
+
 .secondary-button {
   background: #fff;
   border: 1px solid var(--line-strong);
+}
+
+.secondary-button.is-active {
+  background: #fbf5e7;
+  border-color: var(--amber);
 }
 
 .primary-button svg {
@@ -842,6 +933,49 @@ p {
   font-size: 9px;
 }
 
+.run-log {
+  margin: 0;
+  padding: 0;
+  background: #20211c;
+  color: #dcdfd0;
+  border: 1px solid #20211c;
+  border-top: 0;
+  list-style: none;
+}
+
+.run-log li {
+  display: grid;
+  grid-template-columns: 34px 100px minmax(0, 1fr) 70px;
+  gap: 12px;
+  align-items: baseline;
+  padding: 11px 14px;
+  border-bottom: 1px solid #36382f;
+}
+
+.run-log li:last-child {
+  border-bottom: 0;
+}
+
+.run-log span,
+.run-log code {
+  color: #aeb29d;
+  font-family: "DM Mono", monospace;
+  font-size: 8px;
+}
+
+.run-log strong {
+  font-size: 9px;
+}
+
+.run-log p {
+  overflow: hidden;
+  margin: 0;
+  color: #c9cbbf;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .findings-heading {
   align-items: center;
 }
@@ -1086,6 +1220,14 @@ td code {
   color: var(--muted);
   font-family: "DM Mono", monospace;
   font-size: 9px;
+}
+
+.decision-chip {
+  padding: 4px 6px;
+  color: var(--olive-dark);
+  background: #e7eadc;
+  font-size: 7px;
+  text-transform: uppercase;
 }
 
 .inspector > header button,
@@ -1385,6 +1527,14 @@ td code {
   border-top: 1px solid var(--line);
 }
 
+.feedback-status {
+  grid-column: 1 / -1;
+  margin: 0 0 2px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
 .dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -1618,7 +1768,25 @@ td code {
   text-decoration: none;
 }
 
+.report-actions button {
+  display: flex;
+  min-height: 94px;
+  align-items: center;
+  gap: 13px;
+  padding: 18px;
+  color: var(--muted);
+  background: #f0f0ea;
+  border: 0;
+  border-right: 1px solid var(--line);
+  cursor: not-allowed;
+  text-align: left;
+}
+
 .report-actions a:last-child {
+  border-right: 0;
+}
+
+.report-actions button:last-child {
   border-right: 0;
 }
 
@@ -1754,6 +1922,17 @@ td code {
 
 .weight-table {
   margin-top: 24px;
+}
+
+.learning-note {
+  margin: 0;
+  padding: 11px 18px;
+  color: var(--olive-dark);
+  background: #e7eadc;
+  border: 1px solid var(--line);
+  border-top: 0;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .weight-table > div:not(.workspace-title) {
@@ -2084,6 +2263,15 @@ td code {
 
   .stage-detail p {
     margin-top: 3px;
+  }
+
+  .run-log li {
+    grid-template-columns: 28px minmax(0, 1fr) 64px;
+  }
+
+  .run-log p {
+    grid-column: 2 / -1;
+    white-space: normal;
   }
 
   .findings-heading {
