@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SecureScope | Context-aware security",
+  title: "SecureScope — The AI Security Reviewer",
   description:
-    "Context-aware open-source security analysis, remediation, and continuous feedback.",
+    "Autonomous agents that scan every dependency and pull request with full context of your codebase — reachability, secrets, and merge-ready fixes.",
 };
 
 export default function RootLayout({
