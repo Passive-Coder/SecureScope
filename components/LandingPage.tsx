@@ -33,8 +33,6 @@ const navLinks = [
   ["FAQ", "#faq", BookIcon],
 ] as const;
 
-const logoCloud = ["Northwind", "Vantatech", "Corelane", "Meridian", "Heliograph", "Quantica"];
-
 const agentPanels = [
   {
     diagram: NodeGraphDiagram,

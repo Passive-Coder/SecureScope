@@ -538,32 +538,7 @@ export function PeopleIcon(props: IconProps) {
   );
 }
 
-export function RepoIcon(props: IconProps) {
-  return (
-    <Stroke {...props}>
-      <path d="M6 4h12a1 1 0 0 1 1 1v15l-7-3-7 3V5a1 1 0 0 1 1-1Z" />
-      <path d="M9 4v9" />
-    </Stroke>
-  );
-}
 
-export function UserIcon(props: IconProps) {
-  return (
-    <Stroke {...props}>
-      <circle cx="12" cy="8" r="3.4" />
-      <path d="M5 20a7 7 0 0 1 14 0" />
-    </Stroke>
-  );
-}
-
-export function CalendarIcon(props: IconProps) {
-  return (
-    <Stroke {...props}>
-      <rect x="4" y="5" width="16" height="16" rx="2" />
-      <path d="M4 9h16M8 3v4M16 3v4" />
-    </Stroke>
-  );
-}
 
 export function ExportIcon(props: IconProps) {
   return (
@@ -583,13 +558,7 @@ export function BugIcon(props: IconProps) {
   );
 }
 
-export function BarsIcon(props: IconProps) {
-  return (
-    <Stroke {...props}>
-      <path d="M5 20V10M12 20V4M19 20v-7" />
-    </Stroke>
-  );
-}
+
 
 export function InfoIcon(props: IconProps) {
   return (
@@ -600,14 +569,7 @@ export function InfoIcon(props: IconProps) {
   );
 }
 
-export function GiftIcon(props: IconProps) {
-  return (
-    <Stroke {...props}>
-      <rect x="4" y="9" width="16" height="12" rx="1" />
-      <path d="M3 9h18M12 9v12M9 9a2.5 2.5 0 1 1 3-2.5A2.5 2.5 0 1 1 15 9" />
-    </Stroke>
-  );
-}
+
 
 export function SwitchVertIcon(props: IconProps) {
   return (
