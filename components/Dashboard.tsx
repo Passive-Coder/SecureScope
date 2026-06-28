@@ -1018,8 +1018,8 @@ function LineChart({
           />
         </svg>
         <div className="gt-xlabels">
-          {xLabels.map((l) => (
-            <span key={l}>{l}</span>
+          {xLabels.map((l, i) => (
+            <span key={`${l}-${i}`}>{l}</span>
           ))}
         </div>
       </div>
@@ -1179,8 +1179,8 @@ function AnalyticsView({
                 <div className="gt-chart-empty sm">No data available</div>
               ) : (
                 <ul className="gt-mini-list">
-                  {topRepos.map(([repo, score]) => (
-                    <li key={repo}>
+                  {topRepos.map(([repo, score], i) => (
+                    <li key={`${repo}-${i}`}>
                       <span>{repo}</span>
                       <code>{score}</code>
                     </li>
@@ -1203,8 +1203,8 @@ function AnalyticsView({
                 <div className="gt-chart-empty sm">No data available</div>
               ) : (
                 <ul className="gt-mini-list">
-                  {topRules.map(([rule, weight]) => (
-                    <li key={rule}>
+                  {topRules.map(([rule, weight], i) => (
+                    <li key={`${rule}-${i}`}>
                       <code>{rule}</code>
                       <span className="gt-weight">{weight.toFixed(2)}x</span>
                     </li>
