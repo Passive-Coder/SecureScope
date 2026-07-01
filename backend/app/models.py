@@ -94,6 +94,7 @@ class Finding(ApiModel):
     remediation: Remediation
     purl: str | None = None
     references: list[str] = Field(default_factory=list)
+    source: Literal["sast", "sca", "dast"] = "sast"
     action: FeedbackAction | None = None
 
 

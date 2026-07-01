@@ -1,29 +1,32 @@
 # SecureScope
 
-A 7-stage workflow for context-aware security analysis of open-source
-dependencies — no loose ends. SecureScope clones a repository, builds a typed
-graph of its code, configs, secrets, and dependencies, cross-references known
-CVEs, ranks findings by **reachability** (not just CVSS), generates remediation,
-and ships as a CI/CD gate that **learns** from developer feedback.
+A full-spectrum security scanner combining **SAST + SCA + DAST** in an
+8-stage workflow for context-aware analysis of open-source dependencies — no
+loose ends. SecureScope clones a repository, builds a typed graph of its code,
+configs, secrets, and dependencies, cross-references known CVEs, optionally
+**builds and probes the running application** for runtime vulnerabilities, ranks
+findings by **reachability** (not just CVSS), generates remediation, and ships
+as a CI/CD gate that **learns** from developer feedback.
 
 > Vimalaadhityan (Lead) · Sree Raj Muthaiya · Adhyan Jain — VIT Vellore
 
-## The seven stages
+## The eight stages
 
 | # | Stage | What it does | Key tech |
 | --- | --- | --- | --- |
 | 01 | **Ingestion** | Clone/profile the repo, build a file inventory | Git, FastAPI, Typer, Pydantic, `.securescopeignore` |
 | 02 | **Extraction** | Parse imports/ASTs, dependency graph, secrets, configs | `ast`, regex + **Shannon entropy**, **PURL** |
 | 03 | **Analysis** | CVE lookup + YAML rule engine + taint heuristics | **OSV.dev `/querybatch`**, **CVSS v3.1 calc**, YAML rule pack |
-| 04 | **Correlation** | Dedupe, reachability, contextual scoring, suppress | import reachability, `suppress.yml` |
-| 05 | **Remediation** | Version-aware fix hints + diffs per finding | upgrade/patch templates |
-| 06 | **Reporting** | SARIF, REST, GraphQL, dashboard | **SARIF 2.1.0**, FastAPI, **Strawberry GraphQL**, Next.js |
-| 07 | **CI/CD + Feedback** | Merge gate + learning loop | **GitHub Action**, GitLab, Jenkins, feedback → rule pack |
+| 04 | **DAST** _(opt-in)_ | Build & run the app in Docker, probe with Nuclei | **Docker**, **Nuclei**, isolated network, sandboxed containers |
+| 05 | **Correlation** | Dedupe, reachability, contextual scoring, suppress | import reachability, `suppress.yml` |
+| 06 | **Remediation** | Version-aware fix hints + diffs per finding | upgrade/patch templates |
+| 07 | **Reporting** | SARIF, REST, GraphQL, dashboard | **SARIF 2.1.0**, FastAPI, **Strawberry GraphQL**, Next.js |
+| 08 | **CI/CD + Feedback** | Merge gate + learning loop | **GitHub Action**, GitLab, Jenkins, feedback → rule pack |
 
 ## Architecture
 
 ```
-Next.js dashboard ──HTTP──▶ FastAPI (REST + GraphQL) ──▶ 7-stage pipeline
+Next.js dashboard ──HTTP──▶ FastAPI (REST) ──▶ 8-stage pipeline
                                                   │
         securescope CLI ─────────────────────────┤  (same engine)
                                                   │
@@ -31,7 +34,10 @@ Next.js dashboard ──HTTP──▶ FastAPI (REST + GraphQL) ──▶ 7-stage
 ```
 
 - **Backend** (`backend/app`): the pipeline, REST API, GraphQL, SARIF emitter,
-  OSV client, CVSS calculator, YAML rule engine, and the `securescope` CLI.
+  OSV client, CVSS calculator, YAML rule engine, DAST engine, and the
+  `securescope` CLI.
+- **DAST engine** (`backend/app/dast`): Docker sandbox orchestrator, Nuclei
+  scanner adapter, and finding converter.
 - **Frontend** (`app`, `components`, `lib`): the operator dashboard.
 
 ## Quick start
@@ -42,7 +48,7 @@ npm install
 python3.12 -m pip install --target backend/.vendor -r backend/requirements.txt
 
 # 2. Run the API and the dashboard (two terminals)
-npm run api      # http://localhost:8000  (/docs, /graphql)
+npm run api      # http://localhost:8000  (/docs)
 npm run dev      # http://localhost:3000
 
 # Or the whole stack in Docker:
@@ -64,17 +70,54 @@ Exit codes: `0` gate passed, `1` gate failed, `2` scan error.
 
 ## Use as a GitHub Action
 
+SecureScope can be integrated into your GitHub Actions CI/CD pipeline to scan every Pull Request automatically. 
+
+### 1. Create Workflow File
+
+Add a workflow file at `.github/workflows/securescope.yml` in your target repository. Because DAST builds and runs your application inside isolated containers, it requires a Docker daemon. GitHub-hosted `ubuntu-latest` runners have Docker pre-installed.
+
 ```yaml
-- uses: actions/checkout@v4
-- uses: Passive-Coder/SecureScope@v1
-  id: securescope
-  with:
-    fail-on: high
-    sarif-file: securescope.sarif
-- uses: github/codeql-action/upload-sarif@v3
-  if: always()
-  with:
-    sarif_file: securescope.sarif
+name: SecureScope Security Scan
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  security-events: write # Required to upload SARIF to GitHub Code Scanning
+
+jobs:
+  scan:
+    name: SecureScope Scan
+    runs-on: ubuntu-latest # Has Docker pre-installed
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Run SecureScope Action
+        id: securescope
+        uses: Passive-Coder/SecureScope@v1
+        continue-on-error: true # Ensures SARIF uploads even if the gate fails
+        with:
+          repository: "."
+          fail-on: high
+          sarif-file: securescope.sarif
+
+      - name: Upload SARIF to Code Scanning
+        if: always() && hashFiles('securescope.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: securescope.sarif
+          category: securescope
+
+      - name: Enforce Gate
+        if: steps.securescope.outcome == 'failure'
+        run: |
+          echo "::error::SecureScope gate failed due to high or critical findings."
+          exit 1
 ```
 
 This repository dogfoods its own action in
@@ -92,6 +135,29 @@ Stage 03 queries the live [OSV.dev](https://osv.dev) database for real CVEs and
 derives severity from each advisory's CVSS vector using the bundled v3.1
 calculator. Set `SECURESCOPE_OFFLINE=1` (or `--offline`) to use only the bundled
 rule pack — CI runs offline for determinism.
+
+## DAST (Dynamic Application Security Testing)
+
+Stage 04 can optionally build your application from its Dockerfile and probe it
+at runtime with [Nuclei](https://github.com/projectdiscovery/nuclei) to find
+vulnerabilities that static analysis cannot detect: XSS, SQLi, SSRF, missing
+security headers, CORS misconfigurations, and more.
+
+DAST is **opt-in** — add a `dast:` block to `securescope.yml`:
+
+```yaml
+dast:
+  enabled: true
+  dockerfile: Dockerfile
+  target_port: 8080
+  healthcheck:
+    path: /health
+    expected_status: 200
+```
+
+**Sandbox guarantees** — the target app runs inside an isolated Docker network
+with no internet egress, strict memory/CPU limits, a read-only filesystem, and
+all Linux capabilities dropped.  Everything is torn down after the scan.
 
 ## Verify
 

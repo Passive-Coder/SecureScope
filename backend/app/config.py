@@ -89,6 +89,30 @@ class Suppression:
 
 
 @dataclass
+class DastConfig:
+    """Configuration for the optional DAST (Dynamic Application Security Testing) stage.
+
+    DAST is only activated when ``enabled`` is ``True`` **and** the user has
+    explicitly opted in via ``securescope.yml``.  The target application is built
+    from the user-provided Dockerfile, executed inside an isolated Docker
+    network with no egress, and probed by the configured scanner engine.
+    """
+
+    enabled: bool = False
+    dockerfile: str = "Dockerfile"
+    target_port: int = 8080
+    startup_timeout: int = 30
+    scan_timeout: int = 300
+    scanner: str = "nuclei"  # nuclei | zap | custom
+    templates: list[str] = field(default_factory=list)
+    healthcheck_path: str = "/health"
+    healthcheck_status: int = 200
+    memory_limit: str = "512m"
+    cpu_limit: float = 1.0
+    env: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class ScopeConfig:
     fail_on: str = "high"
     ignore: list[str] = field(default_factory=list)
@@ -97,6 +121,7 @@ class ScopeConfig:
     entropy_threshold: float = 4.5
     paths_excluded: list[str] = field(default_factory=list)
     validation_command: str | None = None
+    dast: DastConfig = field(default_factory=DastConfig)
 
     def is_suppressed(self, *, rule_id: str, file: str) -> Suppression | None:
         for suppression in self.suppressions:
@@ -150,6 +175,43 @@ def load_suppressions(root: Path) -> list[Suppression]:
     return []
 
 
+def _parse_dast_config(data: dict) -> DastConfig:
+    """Parse the ``dast:`` block from securescope.yml into a :class:`DastConfig`."""
+    raw = data.get("dast")
+    if not isinstance(raw, dict):
+        return DastConfig()
+    cfg = DastConfig()
+    if isinstance(raw.get("enabled"), bool):
+        cfg.enabled = raw["enabled"]
+    if isinstance(raw.get("dockerfile"), str) and raw["dockerfile"].strip():
+        cfg.dockerfile = raw["dockerfile"].strip()
+    if isinstance(raw.get("target_port"), int):
+        cfg.target_port = raw["target_port"]
+    if isinstance(raw.get("startup_timeout"), int):
+        cfg.startup_timeout = max(5, min(120, raw["startup_timeout"]))
+    if isinstance(raw.get("scan_timeout"), int):
+        cfg.scan_timeout = max(30, min(900, raw["scan_timeout"]))
+    if isinstance(raw.get("scanner"), str) and raw["scanner"] in {"nuclei", "zap", "custom"}:
+        cfg.scanner = raw["scanner"]
+    templates = raw.get("templates")
+    if isinstance(templates, list):
+        cfg.templates = [str(t) for t in templates if isinstance(t, str)]
+    healthcheck = raw.get("healthcheck")
+    if isinstance(healthcheck, dict):
+        if isinstance(healthcheck.get("path"), str):
+            cfg.healthcheck_path = healthcheck["path"]
+        if isinstance(healthcheck.get("expected_status"), int):
+            cfg.healthcheck_status = healthcheck["expected_status"]
+    if isinstance(raw.get("memory_limit"), str):
+        cfg.memory_limit = raw["memory_limit"]
+    if isinstance(raw.get("cpu_limit"), (int, float)):
+        cfg.cpu_limit = float(raw["cpu_limit"])
+    env = raw.get("env")
+    if isinstance(env, dict):
+        cfg.env = {str(k): str(v) for k, v in env.items()}
+    return cfg
+
+
 def load_config(root: Path) -> ScopeConfig:
     """Load securescope.yml + ignore + suppress for a repository root."""
     config = ScopeConfig()
@@ -175,6 +237,7 @@ def load_config(root: Path) -> ScopeConfig:
             validation_command = scan.get("validation_command")
             if isinstance(validation_command, str) and validation_command.strip():
                 config.validation_command = validation_command.strip()
+        config.dast = _parse_dast_config(data)
         break
 
     config.ignore.extend(load_ignore_patterns(root))

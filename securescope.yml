@@ -16,3 +16,23 @@ ignore:
   - ".securescope/" # SecureScope's own config/suppression files
   - "outputs/"
   - "**/*.min.js"
+
+# Dynamic Application Security Testing (DAST).
+# Builds a Docker container from your Dockerfile, runs the app in an isolated
+# sandbox (no internet access), and probes it with Nuclei for runtime vulns.
+# DAST only runs when explicitly enabled here.
+#
+dast:
+  enabled: true
+  dockerfile: Dockerfile          # path relative to repo root
+  target_port: 3000               # port the app listens on
+  startup_timeout: 30             # seconds to wait for /health
+  scan_timeout: 300               # max Nuclei scan duration
+  scanner: nuclei                 # scanner engine (nuclei)
+  memory_limit: 512m              # container memory cap
+  cpu_limit: 1.0                  # container CPU cap
+  templates: []                   # custom Nuclei template paths
+  healthcheck:
+    path: /                # endpoint to verify app is up
+    expected_status: 200          # expected HTTP status code
+

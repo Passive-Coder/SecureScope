@@ -78,6 +78,12 @@ def _print_table(scan) -> None:
         f"(critical {s.critical}, high {s.high}, medium {s.medium}, low {s.low})  "
         f"· reachable {s.reachable} · fix-ready {s.fix_ready}\n"
     )
+
+    if getattr(scan, "warnings", None):
+        for warning in scan.warnings:
+            typer.secho(f"Warning: {warning}", fg=typer.colors.YELLOW, err=True)
+        typer.echo("")
+
     if not scan.findings:
         typer.secho("No findings.", fg=typer.colors.GREEN)
         return

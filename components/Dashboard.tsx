@@ -580,6 +580,11 @@ function FindingsTable({
                   <button type="button" onClick={() => onSelect(finding)}>
                     <strong>{finding.title}</strong>
                     <span>
+                      {finding.source && (
+                        <span className={`source-badge source-${finding.source}`}>
+                          {finding.source}
+                        </span>
+                      )}
                       {finding.id} · {finding.package}{" "}
                       {finding.installedVersion}
                       {finding.action ? ` · ${feedbackLabels[finding.action]}` : ""}
@@ -722,6 +727,16 @@ function FindingInspector({
                 <div>
                   <dt>Package</dt>
                   <dd>{finding.purl}</dd>
+                </div>
+              )}
+              {finding.source && (
+                <div>
+                  <dt>Analysis Source</dt>
+                  <dd>
+                    <span className={`source-badge source-${finding.source}`}>
+                      {finding.source}
+                    </span>
+                  </dd>
                 </div>
               )}
             </dl>
