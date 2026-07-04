@@ -99,9 +99,9 @@ def _validation_command(root: Path, target: Path, configured: str | None) -> lis
     if suffix == ".py":
         return ["python", "-m", "compileall", "-q", "."]
     if suffix == ".js":
-        return ["node", "--check", target.relative_to(root).as_posix()]
+        return ["node", "--check", target.resolve().relative_to(root.resolve()).as_posix()]
     if suffix in {".json"}:
-        return ["python", "-m", "json.tool", target.relative_to(root).as_posix()]
+        return ["python", "-m", "json.tool", target.resolve().relative_to(root.resolve()).as_posix()]
     return None
 
 
@@ -148,7 +148,7 @@ def _validate(
                 ".git", ".next", "node_modules", ".venv", "__pycache__"
             ),
         )
-        sandbox_target = sandbox / target.relative_to(root)
+        sandbox_target = sandbox / target.resolve().relative_to(root.resolve())
         sandbox_target.parent.mkdir(parents=True, exist_ok=True)
         sandbox_target.write_text(proposed, encoding="utf-8")
         started = time.perf_counter()

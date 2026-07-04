@@ -191,29 +191,29 @@ class ScanStore:
             applied=False,
         )
 
-    def list_feedback(self, limit: int = 200) -> list[FeedbackRecord]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                """
-                SELECT finding_id, rule_id, action, actor, reason, recorded_at, applied
-                FROM feedback ORDER BY recorded_at DESC LIMIT ?
-                """,
-                (max(1, min(limit, 1000)),),
-            ).fetchall()
-        version = self.rule_pack().version
-        return [
-            FeedbackRecord(
-                finding_id=row["finding_id"],
-                rule_id=row["rule_id"],
-                action=FeedbackAction(row["action"]),
-                actor=row["actor"],
-                reason=row["reason"],
-                recorded_at=datetime.fromisoformat(row["recorded_at"]),
-                next_rule_pack=version,
-                applied=bool(row["applied"]),
-            )
-            for row in rows
-        ]
+#     def list_feedback(self, limit: int = 200) -> list[FeedbackRecord]:
+#         with self._connect() as connection:
+#             rows = connection.execute(
+#                 """
+#                 SELECT finding_id, rule_id, action, actor, reason, recorded_at, applied
+#                 FROM feedback ORDER BY recorded_at DESC LIMIT ?
+#                 """,
+#                 (max(1, min(limit, 1000)),),
+#             ).fetchall()
+#         version = self.rule_pack().version
+#         return [
+#             FeedbackRecord(
+#                 finding_id=row["finding_id"],
+#                 rule_id=row["rule_id"],
+#                 action=FeedbackAction(row["action"]),
+#                 actor=row["actor"],
+#                 reason=row["reason"],
+#                 recorded_at=datetime.fromisoformat(row["recorded_at"]),
+#                 next_rule_pack=version,
+#                 applied=bool(row["applied"]),
+#             )
+#             for row in rows
+#         ]
 
     @property
     def feedback_count(self) -> int:
@@ -305,17 +305,17 @@ class ScanStore:
             weights=weights,
         )
 
-    def export_state(self) -> dict[str, object]:
-        return {
-            "scans": [
-                json.loads(scan.model_dump_json(by_alias=True)) for scan in self.list()
-            ],
-            "feedback": [
-                json.loads(item.model_dump_json(by_alias=True))
-                for item in self.list_feedback()
-            ],
-            "rulePack": json.loads(self.rule_pack().model_dump_json(by_alias=True)),
-        }
+#     def export_state(self) -> dict[str, object]:
+#         return {
+#             "scans": [
+#                 json.loads(scan.model_dump_json(by_alias=True)) for scan in self.list()
+#             ],
+#             "feedback": [
+#                 # json.loads(item.model_dump_json(by_alias=True))
+#                 # for item in self.list_feedback()
+#             ],
+#             "rulePack": json.loads(self.rule_pack().model_dump_json(by_alias=True)),
+#         }
 
 
 store = ScanStore()

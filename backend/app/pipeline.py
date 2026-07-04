@@ -21,7 +21,7 @@ from typing import Iterable
 import httpx
 
 from . import osv as osv_client
-from .config import ScopeConfig, load_config, path_is_ignored
+from .config import DastConfig, ScopeConfig, load_config, path_is_ignored
 from .entropy import high_entropy_tokens, shannon_entropy
 from .models import (
     Finding,
@@ -1760,11 +1760,13 @@ def _make_stages(
     verdict: str,
     rulepack: RulePack,
     osv_count: int,
+    *,
+    dast_detail: str = "",
 ) -> list[ScanStage]:
     reachable = sum(finding.reachable for finding in findings)
     fix_ready = sum(finding.remediation.patch_id is not None for finding in findings)
     validated = sum(finding.remediation.validated for finding in findings)
-    return [
+    stages = [
         _stage(
             1,
             "Repository Ingestion & Project Profiling",
@@ -1787,7 +1789,7 @@ def _make_stages(
         ),
         _stage(
             3,
-            "Analysis Engine",
+            "Analysis Engine (SAST + SCA)",
             "Analysis",
             "Finding[]",
             (
@@ -1796,39 +1798,58 @@ def _make_stages(
             ),
             durations[2],
         ),
+    ]
+    # Stage 3.5: DAST (only present when DAST was enabled)
+    if dast_detail and len(durations) > 7:
+        stages.append(
+            _stage(
+                4,
+                "Dynamic Application Security Testing (DAST)",
+                "DAST",
+                "DastFinding[]",
+                dast_detail,
+                durations[3],
+            )
+        )
+        # Shift remaining stage numbers
+        correlation_idx = 4
+    else:
+        correlation_idx = 3
+    stages.extend([
         _stage(
-            4,
+            stages[-1].number + 1,
             "Risk Correlation & Prioritization",
             "Correlation",
             "RankedFinding[]",
             f"{reachable} reachable findings prioritized by severity and context",
-            durations[3],
+            durations[correlation_idx],
         ),
         _stage(
-            5,
+            stages[-1].number + 2,
             "Remediation Guidance",
             "Remediation",
             "PatchBundle[]",
             f"{fix_ready} patches generated; {validated} passed validation",
-            durations[4],
+            durations[correlation_idx + 1],
         ),
         _stage(
-            6,
+            stages[-1].number + 3,
             "Reporting & Output Layer",
             "Reporting",
             "SARIF · JSON · GraphQL",
             "SARIF 2.1.0, REST, and GraphQL outputs generated with evidence",
-            durations[5],
+            durations[correlation_idx + 2],
         ),
         _stage(
-            7,
+            stages[-1].number + 4,
             "CI/CD & Continuous Feedback",
             "CI + Feedback",
             "Verdict",
             f"Merge gate evaluated: {verdict}",
-            durations[6],
+            durations[correlation_idx + 3],
         ),
-    ]
+    ])
+    return stages
 
 
 def _scan_verdict(findings: list[Finding], fail_on: Severity) -> str:
@@ -1864,6 +1885,7 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
     created_at = now or datetime.now(timezone.utc)
     timings: list[int] = []
     osv_count = 0
+    dast_detail = ""
     warnings: list[str] = []
     patches = []
     api_profile: ApiProjectProfile | None = None
@@ -1900,20 +1922,45 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
         )
         osv_count = len(osv_results)
         findings = list(osv_results)
-        findings.extend(
-            _dependency_findings(
-                profile.dependencies,
-                profile.imports,
-                rulepack.dependency_rules,
-                skip=osv_covered,
-            )
+        # Tag SCA findings with source
+        for f in findings:
+            f.source = "sca"
+        dep_findings = _dependency_findings(
+            profile.dependencies,
+            profile.imports,
+            rulepack.dependency_rules,
+            skip=osv_covered,
         )
-        findings.extend(
-            _source_findings(
-                profile, commit, rulepack.pattern_rules, config.entropy_threshold
-            )
+        for f in dep_findings:
+            f.source = "sca"
+        findings.extend(dep_findings)
+        source_findings = _source_findings(
+            profile, commit, rulepack.pattern_rules, config.entropy_threshold
         )
+        # SAST findings keep the default source="sast"
+        findings.extend(source_findings)
         timings.append(round((time.perf_counter() - start) * 1000))
+
+        # --- DAST Stage (opt-in via securescope.yml) ---
+        if config.dast.enabled:
+            from .dast import run_dast_scan
+
+            start = time.perf_counter()
+            dast_result = run_dast_scan(repo_root=root, config=config.dast, offline=offline)
+            for f in dast_result.findings:
+                f.source = "dast"
+            findings.extend(dast_result.findings)
+            warnings.extend(dast_result.warnings)
+            dast_count = len(dast_result.findings)
+            dast_detail = (
+                f"{dast_count} DAST finding{'s' if dast_count != 1 else ''} "
+                f"from Nuclei scanner"
+            )
+            if not dast_result.scanner_ran:
+                dast_detail += " (scanner did not run)"
+            elif not dast_result.target_healthy:
+                dast_detail += " (target was unhealthy)"
+            timings.append(round((time.perf_counter() - start) * 1000))
 
         start = time.perf_counter()
         findings = _apply_suppressions(findings, config)
@@ -1967,7 +2014,8 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
             pattern_rules=rulepack.pattern_rules,
         )
         stages = _make_stages(
-            profile, findings, timings, verdict, stage_rulepack, osv_count
+            profile, findings, timings, verdict, stage_rulepack, osv_count,
+            dast_detail=dast_detail,
         )
 
     elapsed_ms = sum(stage.duration_ms or 0 for stage in stages)

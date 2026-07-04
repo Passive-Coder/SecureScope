@@ -78,6 +78,12 @@ def _print_table(scan) -> None:
         f"(critical {s.critical}, high {s.high}, medium {s.medium}, low {s.low})  "
         f"· reachable {s.reachable} · fix-ready {s.fix_ready}\n"
     )
+
+    if getattr(scan, "warnings", None):
+        for warning in scan.warnings:
+            typer.secho(f"Warning: {warning}", fg=typer.colors.YELLOW, err=True)
+        typer.echo("")
+
     if not scan.findings:
         typer.secho("No findings.", fg=typer.colors.GREEN)
         return
@@ -239,36 +245,36 @@ def scan(
         raise typer.Exit(code=1)
 
 
-@app.command()
-def rulepack() -> None:
-    """Print a summary of the bundled rule pack."""
-    pack = load_core_rulepack()
-    typer.secho(f"SecureScope rule pack {pack.version}", bold=True)
-    typer.echo(
-        f"  dependency rules: {len(pack.dependency_rules)}\n"
-        f"  pattern rules:    {len(pack.pattern_rules)}"
-    )
+# @app.command()
+# def rulepack() -> None:
+#     """Print a summary of the bundled rule pack."""
+#     pack = load_core_rulepack()
+#     typer.secho(f"SecureScope rule pack {pack.version}", bold=True)
+#     typer.echo(
+#         f"  dependency rules: {len(pack.dependency_rules)}\n"
+#         f"  pattern rules:    {len(pack.pattern_rules)}"
+#     )
 
 
-@app.command()
-def learn() -> None:
-    """Aggregate pending developer feedback into the next rule-pack weights."""
-    result = store.run_learning()
-    typer.echo(
-        f"{result.rule_pack}: processed {result.processed} signals across "
-        f"{result.updated_rules} rules"
-    )
+# @app.command()
+# def learn() -> None:
+#     """Aggregate pending developer feedback into the next rule-pack weights."""
+#     result = store.run_learning()
+#     typer.echo(
+#         f"{result.rule_pack}: processed {result.processed} signals across "
+#         f"{result.updated_rules} rules"
+#     )
 
 
-@app.command("export-state")
-def export_state(
-    output: Path = typer.Option(
-        Path("securescope-state.json"), "--output", "-o", help="Export destination."
-    )
-) -> None:
-    """Export persisted scans, feedback, and learned weights as JSON."""
-    output.write_text(json.dumps(store.export_state(), indent=2), encoding="utf-8")
-    typer.echo(f"Wrote SecureScope state to {output}")
+# @app.command("export-state")
+# def export_state(
+#     output: Path = typer.Option(
+#         Path("securescope-state.json"), "--output", "-o", help="Export destination."
+#     )
+# ) -> None:
+#     """Export persisted scans, feedback, and learned weights as JSON."""
+#     output.write_text(json.dumps(store.export_state(), indent=2), encoding="utf-8")
+#     typer.echo(f"Wrote SecureScope state to {output}")
 
 
 @app.command()

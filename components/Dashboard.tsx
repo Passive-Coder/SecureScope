@@ -20,7 +20,6 @@ import type {
   ScanStage,
   Severity,
 } from "@/lib/types";
-import { GoogleLogin } from "@/components/GoogleLogin";
 import {
   AlertIcon,
   BranchIcon,
@@ -28,8 +27,6 @@ import {
   ChevronIcon,
   CloseIcon,
   FlowIcon,
-  GridIcon,
-  MenuIcon,
   PlayIcon,
   ReportIcon,
   ScopeIcon,
@@ -38,21 +35,14 @@ import {
 } from "@/components/icons";
 import {
   ArrowRightIcon,
-  BarsIcon,
-  BookIcon,
   BugIcon,
-  CalendarIcon,
   ExportIcon,
-  GiftIcon,
   InfoIcon,
   LogoMark,
   LoopIcon,
   MergeTimeIcon,
-  RepoIcon,
-  ShieldIcon,
   SwitchVertIcon,
   TargetIcon,
-  UserIcon,
 } from "@/components/landing-icons";
 
 const stageColors = [
@@ -207,72 +197,7 @@ function SeverityBadge({ severity }: { severity: Severity }) {
   return <span className={`severity severity-${severity}`}>{severity}</span>;
 }
 
-function Sidebar({
-  active,
-  setActive,
-  open,
-  onClose,
-  findingCount,
-  onHome,
-}: {
-  active: string;
-  setActive: (value: string) => void;
-  open: boolean;
-  onClose: () => void;
-  findingCount: number;
-  onHome: () => void;
-}) {
-  const items = [
-    ["Overview", GridIcon],
-    ["Findings", AlertIcon],
-    ["Pipeline", FlowIcon],
-    ["Reports", ReportIcon],
-    ["Rule pack", TuneIcon],
-  ] as const;
 
-  return (
-    <>
-      <div
-        className={`sidebar-backdrop ${open ? "is-open" : ""}`}
-        onClick={onClose}
-      />
-      <aside className={`sidebar ${open ? "is-open" : ""}`}>
-        <button type="button" className="brand brand-button" onClick={onHome}>
-          <span className="brand-mark">
-            <ScopeIcon />
-          </span>
-          <span>SecureScope</span>
-        </button>
-        <nav className="nav">
-          <span className="nav-label">Product</span>
-          {items.map(([label, Icon]) => (
-            <button
-              type="button"
-              key={label}
-              className={active === label ? "active" : ""}
-              onClick={() => {
-                setActive(label);
-                onClose();
-              }}
-            >
-              <Icon />
-              <span>{label}</span>
-              {label === "Findings" && <b>{findingCount}</b>}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <div className="org-avatar">NS</div>
-          <div>
-            <strong>SecureScope</strong>
-            <span>Security review agent</span>
-          </div>
-          <ChevronIcon />
-        </div>
-      </aside>
-    </>
-  );
-}
 
 function StagePipeline({
   scan,
@@ -655,6 +580,11 @@ function FindingsTable({
                   <button type="button" onClick={() => onSelect(finding)}>
                     <strong>{finding.title}</strong>
                     <span>
+                      {finding.source && (
+                        <span className={`source-badge source-${finding.source}`}>
+                          {finding.source}
+                        </span>
+                      )}
                       {finding.id} · {finding.package}{" "}
                       {finding.installedVersion}
                       {finding.action ? ` · ${feedbackLabels[finding.action]}` : ""}
@@ -797,6 +727,16 @@ function FindingInspector({
                 <div>
                   <dt>Package</dt>
                   <dd>{finding.purl}</dd>
+                </div>
+              )}
+              {finding.source && (
+                <div>
+                  <dt>Analysis Source</dt>
+                  <dd>
+                    <span className={`source-badge source-${finding.source}`}>
+                      {finding.source}
+                    </span>
+                  </dd>
                 </div>
               )}
             </dl>
@@ -1093,8 +1033,8 @@ function LineChart({
           />
         </svg>
         <div className="gt-xlabels">
-          {xLabels.map((l) => (
-            <span key={l}>{l}</span>
+          {xLabels.map((l, i) => (
+            <span key={`${l}-${i}`}>{l}</span>
           ))}
         </div>
       </div>
@@ -1130,15 +1070,7 @@ function ChartCard({
   );
 }
 
-function FakeSelect({ label, icon }: { label: string; icon?: React.ReactNode }) {
-  return (
-    <span className="gt-select">
-      {icon}
-      {label}
-      <SwitchVertIcon className="gt-select-caret" />
-    </span>
-  );
-}
+
 
 function AnalyticsView({
   displayScan,
@@ -1155,7 +1087,7 @@ function AnalyticsView({
   scan: Scan | null;
   onSeeFindings: () => void;
 }) {
-  const [metric, setMetric] = useState<"findings" | "remediation">("findings");
+
 
   const chron = [...history].reverse();
   const real = chron.length >= 2;
@@ -1171,11 +1103,11 @@ function AnalyticsView({
     ? chron.map(
         (s) => s.summary.critical + s.summary.high + s.summary.medium + s.summary.low,
       )
-    : [4, 6, 3, 7, 5, 8, 6];
+    : [];
   const reachableSeries = real
     ? chron.map((s) => s.summary.reachable)
-    : [2, 3, 1, 4, 2, 3, 5];
-  const scoreSeries = real ? chron.map((s) => s.score) : [64, 70, 67, 74, 72, 79, 83];
+    : [];
+  const scoreSeries = real ? chron.map((s) => s.score) : [];
 
   const kpis = [
     ["Findings / scan", String(openFindings)],
@@ -1198,9 +1130,6 @@ function AnalyticsView({
       <div className="gt-analytics-top">
         <h1>Analytics</h1>
         <div className="gt-filters">
-          <FakeSelect label="All repositories" icon={<RepoIcon className="gt-select-lead" />} />
-          <FakeSelect label="All severities" icon={<ShieldIcon className="gt-select-lead" />} />
-          <FakeSelect label="This week" icon={<CalendarIcon className="gt-select-lead" />} />
           {scan ? (
             <a
               className="gt-export"
@@ -1218,22 +1147,7 @@ function AnalyticsView({
         </div>
       </div>
 
-      <div className="gt-subtabs">
-        <button
-          type="button"
-          className={metric === "findings" ? "active" : ""}
-          onClick={() => setMetric("findings")}
-        >
-          <BarsIcon /> Findings
-        </button>
-        <button
-          type="button"
-          className={metric === "remediation" ? "active" : ""}
-          onClick={() => setMetric("remediation")}
-        >
-          <BugIcon /> Remediation
-        </button>
-      </div>
+
 
       <div className="gt-kpis">
         {kpis.map(([label, value]) => (
@@ -1248,14 +1162,12 @@ function AnalyticsView({
         <ChartCard
           icon={<TargetIcon />}
           label="FINDINGS OVER TIME"
-          control={<FakeSelect label="All findings" />}
         >
           <LineChart series={findingSeries} xLabels={xLabels} yTitle="FINDINGS" />
         </ChartCard>
         <ChartCard
           icon={<BugIcon />}
           label="REACHABLE BUGS"
-          control={<FakeSelect label="All severity" />}
           footer={
             <button type="button" className="gt-seelink" onClick={onSeeFindings}>
               See all findings <ArrowRightIcon />
@@ -1275,7 +1187,6 @@ function AnalyticsView({
         <ChartCard
           icon={<MergeTimeIcon />}
           label="POSTURE SCORE"
-          control={<FakeSelect label="Mean" />}
           footer={
             <div className="gt-subpanel">
               <span className="gt-subpanel-title">Top repos by posture</span>
@@ -1283,8 +1194,8 @@ function AnalyticsView({
                 <div className="gt-chart-empty sm">No data available</div>
               ) : (
                 <ul className="gt-mini-list">
-                  {topRepos.map(([repo, score]) => (
-                    <li key={repo}>
+                  {topRepos.map(([repo, score], i) => (
+                    <li key={`${repo}-${i}`}>
                       <span>{repo}</span>
                       <code>{score}</code>
                     </li>
@@ -1307,8 +1218,8 @@ function AnalyticsView({
                 <div className="gt-chart-empty sm">No data available</div>
               ) : (
                 <ul className="gt-mini-list">
-                  {topRules.map(([rule, weight]) => (
-                    <li key={rule}>
+                  {topRules.map(([rule, weight], i) => (
+                    <li key={`${rule}-${i}`}>
                       <code>{rule}</code>
                       <span className="gt-weight">{weight.toFixed(2)}x</span>
                     </li>
@@ -1335,7 +1246,7 @@ export function Dashboard({ onHome }: { onHome: () => void }) {
   const [activeStage, setActiveStage] = useState(4);
   const [selectedFinding, setSelectedFinding] = useState<Finding | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [scanError, setScanError] = useState("");
@@ -1504,16 +1415,6 @@ export function Dashboard({ onHome }: { onHome: () => void }) {
             <span className="gt-last">
               {scan ? `Synced ${relativeTime(displayScan.completedAt)}` : "No scans yet"}
             </span>
-            <button type="button" className="gt-iconbtn" aria-label="Docs">
-              <BookIcon />
-            </button>
-            <button type="button" className="gt-iconbtn" aria-label="What's new">
-              <GiftIcon />
-            </button>
-            <GoogleLogin />
-            <button type="button" className="gt-iconbtn" aria-label="Account">
-              <UserIcon />
-            </button>
           </div>
         </div>
         <nav className="gt-tabs">

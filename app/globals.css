@@ -5287,3 +5287,31 @@ td code,
     font-size: 32px;
   }
 }
+
+/* Source Badges */
+.source-badge {
+  display: inline-flex;
+  padding: 2px 5px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-right: 6px;
+}
+
+.source-sast {
+  color: #1e3a8a;
+  background: #dbeafe;
+}
+
+.source-sca {
+  color: #065f46;
+  background: #d1fae5;
+}
+
+.source-dast {
+  color: #581c87;
+  background: #f3e8ff;
+}
+

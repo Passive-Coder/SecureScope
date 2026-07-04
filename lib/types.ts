@@ -23,6 +23,7 @@ export interface Finding {
   score: number;
   confidence: "high" | "medium" | "low";
   reachable: boolean;
+  source?: "sast" | "sca" | "dast";
   package: string;
   installedVersion: string;
   fixedVersion: string | null;

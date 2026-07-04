@@ -44,11 +44,27 @@ outputs:
     description: "Path to the generated SARIF file."
 
 runs:
-  using: "docker"
-  image: "action/Dockerfile"
-  env:
-    SECURESCOPE_REPOSITORY: ${{ inputs.repository }}
-    SECURESCOPE_BRANCH: ${{ inputs.branch }}
-    SECURESCOPE_FAIL_ON: ${{ inputs.fail-on }}
-    SECURESCOPE_SARIF_FILE: ${{ inputs.sarif-file }}
-    SECURESCOPE_OFFLINE_INPUT: ${{ inputs.offline }}
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install SecureScope
+      shell: bash
+      run: |
+        pip install "${{ github.action_path }}/backend"
+
+    - name: Run SecureScope Action Entrypoint
+      shell: bash
+      env:
+        SECURESCOPE_REPOSITORY: ${{ inputs.repository }}
+        SECURESCOPE_BRANCH: ${{ inputs.branch }}
+        SECURESCOPE_FAIL_ON: ${{ inputs.fail-on }}
+        SECURESCOPE_SARIF_FILE: ${{ inputs.sarif-file }}
+        SECURESCOPE_OFFLINE_INPUT: ${{ inputs.offline }}
+      run: |
+        chmod +x "${{ github.action_path }}/action/entrypoint.sh"
+        "${{ github.action_path }}/action/entrypoint.sh"
+
