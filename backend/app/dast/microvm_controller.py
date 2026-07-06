@@ -69,6 +69,13 @@ def run_microvm_dast_scan(
         if log_sink is not None:
             log_sink(message)
 
+    if config.fc_remote_host:
+        from .firecracker_remote import run_remote_microvm_dast_scan
+
+        return run_remote_microvm_dast_scan(
+            repo_root=repo_root, config=config, offline=offline, log_sink=log_sink
+        )
+
     ok, reason = firecracker_available()
     if not ok:
         audit(f"Firecracker microVM unavailable: {reason}")

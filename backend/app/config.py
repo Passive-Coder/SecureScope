@@ -9,6 +9,7 @@ fallback keeps the scanner functional if it is not installed.
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -128,6 +129,11 @@ class DastConfig:
     fc_start_command: str = ""
     fc_vcpus: int = 2
     fc_mem_mib: int = 1024
+    fc_remote_host: str = ""
+    fc_remote_port: int = 22
+    fc_remote_identity_file: str = ""
+    fc_remote_workspace: str = "/tmp/securescope-firecracker"
+    fc_remote_python: str = "python3"
 
 
 @dataclass
@@ -197,7 +203,9 @@ def _parse_dast_config(data: dict) -> DastConfig:
     """Parse the ``dast:`` block from securescope.yml into a :class:`DastConfig`."""
     raw = data.get("dast")
     if not isinstance(raw, dict):
-        return DastConfig()
+        cfg = DastConfig()
+        _apply_firecracker_env(cfg)
+        return cfg
     cfg = DastConfig()
     if isinstance(raw.get("enabled"), bool):
         cfg.enabled = raw["enabled"]
@@ -260,7 +268,35 @@ def _parse_dast_config(data: dict) -> DastConfig:
             cfg.fc_mem_mib = max(128, min(8192, fc["mem_mib"]))
         if isinstance(fc.get("allow_docker_fallback"), bool):
             cfg.allow_docker_fallback = fc["allow_docker_fallback"]
+        if isinstance(fc.get("remote_host"), str):
+            cfg.fc_remote_host = fc["remote_host"].strip()
+        if isinstance(fc.get("remote_port"), int):
+            cfg.fc_remote_port = max(1, min(65535, fc["remote_port"]))
+        if isinstance(fc.get("remote_identity_file"), str):
+            cfg.fc_remote_identity_file = fc["remote_identity_file"].strip()
+        if isinstance(fc.get("remote_workspace"), str) and fc["remote_workspace"].strip():
+            cfg.fc_remote_workspace = fc["remote_workspace"].strip()
+        if isinstance(fc.get("remote_python"), str) and fc["remote_python"].strip():
+            cfg.fc_remote_python = fc["remote_python"].strip()
+    _apply_firecracker_env(cfg)
     return cfg
+
+
+def _apply_firecracker_env(cfg: DastConfig) -> None:
+    env = os.environ
+    if env.get("SECURESCOPE_FIRECRACKER_REMOTE_HOST"):
+        cfg.fc_remote_host = env["SECURESCOPE_FIRECRACKER_REMOTE_HOST"].strip()
+    if env.get("SECURESCOPE_FIRECRACKER_REMOTE_IDENTITY_FILE"):
+        cfg.fc_remote_identity_file = env["SECURESCOPE_FIRECRACKER_REMOTE_IDENTITY_FILE"].strip()
+    if env.get("SECURESCOPE_FIRECRACKER_REMOTE_WORKSPACE"):
+        cfg.fc_remote_workspace = env["SECURESCOPE_FIRECRACKER_REMOTE_WORKSPACE"].strip()
+    if env.get("SECURESCOPE_FIRECRACKER_REMOTE_PYTHON"):
+        cfg.fc_remote_python = env["SECURESCOPE_FIRECRACKER_REMOTE_PYTHON"].strip()
+    try:
+        if env.get("SECURESCOPE_FIRECRACKER_REMOTE_PORT"):
+            cfg.fc_remote_port = max(1, min(65535, int(env["SECURESCOPE_FIRECRACKER_REMOTE_PORT"])))
+    except ValueError:
+        pass
 
 
 def valid_attack_ids() -> frozenset[str]:

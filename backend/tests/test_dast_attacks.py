@@ -31,6 +31,7 @@ from app.dast.attacks import (
     discover_endpoints,
     run_attacks,
 )
+from app.dast.controller import DastResult
 from app.dast.firecracker_ops import (
     MicroVMConfig,
     build_api_payloads,
@@ -323,6 +324,34 @@ class TestMicroVMController:
         # Routed to the microVM path (not the Docker 'Docker is not available' path).
         assert any("firecracker" in w.lower() or "microvm" in w.lower() for w in result.warnings)
 
+    def test_remote_host_dispatches_before_local_availability(self, tmp_path, monkeypatch):
+        import app.dast.firecracker_remote as remote
+
+        captured: dict[str, object] = {}
+
+        def fake_remote(*, repo_root, config, offline=False, log_sink=None):
+            captured["repo_root"] = repo_root
+            captured["host"] = config.fc_remote_host
+            return DastResult(
+                findings=[],
+                target_healthy=False,
+                scanner_ran=False,
+                duration_ms=1,
+                warnings=["remote unavailable"],
+                logs=[],
+            )
+
+        monkeypatch.setattr(remote, "run_remote_microvm_dast_scan", fake_remote)
+        cfg = DastConfig(
+            enabled=True,
+            sandbox="firecracker",
+            fc_remote_host="ec2-user@13.60.31.7",
+        )
+        result = run_microvm_dast_scan(repo_root=tmp_path, config=cfg)
+        assert captured["repo_root"] == tmp_path
+        assert captured["host"] == "ec2-user@13.60.31.7"
+        assert result.warnings == ["remote unavailable"]
+
 
 # --------------------------------------------------------------------------- #
 # Config parsing for the new fields
@@ -351,6 +380,10 @@ class TestSandboxConfig:
                     "vcpus": 4,
                     "mem_mib": 2048,
                     "allow_docker_fallback": False,
+                    "remote_host": "ec2-user@13.60.31.7",
+                    "remote_port": 2222,
+                    "remote_workspace": "/home/ec2-user/securescope-firecracker",
+                    "remote_python": "python3.12",
                 },
             }
         }
@@ -363,7 +396,16 @@ class TestSandboxConfig:
         assert cfg.fc_kernel_image == "/opt/fc/vmlinux"
         assert cfg.fc_start_command == "python -m app"
         assert cfg.fc_vcpus == 4 and cfg.fc_mem_mib == 2048
+        assert cfg.fc_remote_host == "ec2-user@13.60.31.7"
+        assert cfg.fc_remote_port == 2222
+        assert cfg.fc_remote_workspace == "/home/ec2-user/securescope-firecracker"
+        assert cfg.fc_remote_python == "python3.12"
         assert cfg.allow_docker_fallback is False
+
+    def test_remote_host_can_come_from_env(self, monkeypatch):
+        monkeypatch.setenv("SECURESCOPE_FIRECRACKER_REMOTE_HOST", "ec2-user@13.60.31.7")
+        cfg = _parse_dast_config({})
+        assert cfg.fc_remote_host == "ec2-user@13.60.31.7"
 
     def test_invalid_sandbox_ignored(self):
         cfg = _parse_dast_config({"dast": {"sandbox": "qemu"}})

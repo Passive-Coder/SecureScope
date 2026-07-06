@@ -7,7 +7,8 @@ import type {
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ??
-  (process.env.NODE_ENV === "production" ? "/api" : "http://localhost:8000");
+  (process.env.NODE_ENV === "production" ? "/api" : "http://127.0.0.1:8000");
+const SCAN_TIMEOUT_MS = 1_800_000;
 
 async function readError(response: Response, fallback: string) {
   try {
@@ -16,6 +17,16 @@ async function readError(response: Response, fallback: string) {
   } catch {
     return fallback;
   }
+}
+
+function scanFetchError(error: unknown): string {
+  if (error instanceof DOMException && error.name === "TimeoutError") {
+    return "Scan timed out after 30 minutes. The sandbox may still be running on the API host.";
+  }
+  if (error instanceof TypeError && error.message === "Failed to fetch") {
+    return `SecureScope API is not reachable at ${API_BASE}. Start it with npm run api.`;
+  }
+  return error instanceof Error ? error.message : "Scan could not be started.";
 }
 
 export async function getLatestScan(): Promise<Scan | null> {
@@ -43,24 +54,29 @@ export async function createScan(input: {
   rulesYaml?: string | null;
   configYaml?: string | null;
 }): Promise<Scan> {
-  const response = await fetch(`${API_BASE}/v1/scans`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      repository: input.repository,
-      branch: input.branch,
-      fail_on: input.failOn,
-      offline: input.offline ?? false,
-      validate_patches: input.validatePatches ?? false,
-      sandbox: input.sandbox ?? false,
-      sandbox_engine: input.sandboxEngine ?? "docker",
-      attack_injection: input.attackInjection ?? false,
-      attacks: input.attacks ?? [],
-      rules_yaml: input.rulesYaml ?? null,
-      config_yaml: input.configYaml ?? null,
-    }),
-    signal: AbortSignal.timeout(300_000),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/v1/scans`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repository: input.repository,
+        branch: input.branch,
+        fail_on: input.failOn,
+        offline: input.offline ?? false,
+        validate_patches: input.validatePatches ?? false,
+        sandbox: input.sandbox ?? false,
+        sandbox_engine: input.sandboxEngine ?? "docker",
+        attack_injection: input.attackInjection ?? false,
+        attacks: input.attacks ?? [],
+        rules_yaml: input.rulesYaml ?? null,
+        config_yaml: input.configYaml ?? null,
+      }),
+      signal: AbortSignal.timeout(SCAN_TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw new Error(scanFetchError(error));
+  }
   if (!response.ok) {
     throw new Error(await readError(response, "Scan could not be started."));
   }

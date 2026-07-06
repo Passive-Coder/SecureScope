@@ -159,6 +159,11 @@ dast:
 with no internet egress, strict memory/CPU limits, a read-only filesystem, and
 all Linux capabilities dropped.  Everything is torn down after the scan.
 
+For Firecracker, run the microVM on a Linux/KVM host. To use a remote AWS host
+instead of the local machine, set `SECURESCOPE_FIRECRACKER_REMOTE_HOST`, for
+example `ec2-user@13.60.31.7`. The remote host must expose `/dev/kvm` and have
+`firecracker` on `PATH`; non-metal EC2 instances usually fail this preflight.
+
 ## Verify
 
 ```bash
