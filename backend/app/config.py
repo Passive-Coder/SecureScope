@@ -111,6 +111,24 @@ class DastConfig:
     cpu_limit: float = 1.0
     env: dict[str, str] = field(default_factory=dict)
 
+    # --- Sandbox engine selection --------------------------------------- #
+    # ``docker`` (default, hardened container) or ``firecracker`` (microVM).
+    sandbox: str = "docker"
+    allow_docker_fallback: bool = True
+
+    # --- Attack-injection harness --------------------------------------- #
+    attack_injection: bool = False
+    attacks: list[str] = field(default_factory=list)
+    attack_seeds: list[str] = field(default_factory=list)
+    dos_requests: int = 200
+
+    # --- Firecracker microVM assets ------------------------------------- #
+    fc_kernel_image: str = ""
+    fc_rootfs_image: str = ""
+    fc_start_command: str = ""
+    fc_vcpus: int = 2
+    fc_mem_mib: int = 1024
+
 
 @dataclass
 class ScopeConfig:
@@ -209,7 +227,50 @@ def _parse_dast_config(data: dict) -> DastConfig:
     env = raw.get("env")
     if isinstance(env, dict):
         cfg.env = {str(k): str(v) for k, v in env.items()}
+
+    # --- Sandbox engine ------------------------------------------------- #
+    if raw.get("sandbox") in {"docker", "firecracker"}:
+        cfg.sandbox = raw["sandbox"]  # unknown engines silently keep the default
+
+    # --- Attack-injection harness --------------------------------------- #
+    if isinstance(raw.get("attack_injection"), bool):
+        cfg.attack_injection = raw["attack_injection"]
+    attacks = raw.get("attacks")
+    if isinstance(attacks, list):
+        valid = valid_attack_ids()
+        cfg.attacks = [str(a) for a in attacks if isinstance(a, str) and a in valid]
+    seeds = raw.get("attack_seeds")
+    if isinstance(seeds, list):
+        cfg.attack_seeds = [str(s) for s in seeds if isinstance(s, str)]
+    if isinstance(raw.get("dos_requests"), int):
+        cfg.dos_requests = max(1, min(500, raw["dos_requests"]))
+
+    # --- Firecracker microVM block -------------------------------------- #
+    fc = raw.get("firecracker")
+    if isinstance(fc, dict):
+        if isinstance(fc.get("kernel_image"), str):
+            cfg.fc_kernel_image = fc["kernel_image"].strip()
+        if isinstance(fc.get("rootfs_image"), str):
+            cfg.fc_rootfs_image = fc["rootfs_image"].strip()
+        if isinstance(fc.get("start_command"), str):
+            cfg.fc_start_command = fc["start_command"].strip()
+        if isinstance(fc.get("vcpus"), int):
+            cfg.fc_vcpus = max(1, min(8, fc["vcpus"]))
+        if isinstance(fc.get("mem_mib"), int):
+            cfg.fc_mem_mib = max(128, min(8192, fc["mem_mib"]))
+        if isinstance(fc.get("allow_docker_fallback"), bool):
+            cfg.allow_docker_fallback = fc["allow_docker_fallback"]
     return cfg
+
+
+def valid_attack_ids() -> frozenset[str]:
+    """Canonical set of attack-injection probe ids (lazy to avoid import cycle)."""
+    try:
+        from .dast.attacks import DEFAULT_ATTACKS
+
+        return frozenset(DEFAULT_ATTACKS)
+    except Exception:  # pragma: no cover - dast optional at parse time
+        return frozenset()
 
 
 def load_config(root: Path) -> ScopeConfig:

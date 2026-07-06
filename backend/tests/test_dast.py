@@ -7,14 +7,12 @@ a Docker daemon.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-import pytest
 
 from app.config import DastConfig
-from app.dast.controller import DastResult, run_dast_scan
+from app.dast.controller import run_dast_scan
 from app.dast.findings import nuclei_results_to_findings, _finding_id
 from app.dast.nuclei import NucleiResult, parse_nuclei_output, _infer_cwe
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -24,6 +25,8 @@ from . import osv as osv_client
 from .config import DastConfig, ScopeConfig, load_config, path_is_ignored
 from .entropy import high_entropy_tokens, shannon_entropy
 from .models import (
+    DastLifecycleStep,
+    DastReport,
     Finding,
     ProjectProfile as ApiProjectProfile,
     Remediation,
@@ -38,6 +41,8 @@ from .purl import to_purl
 from .remediation import build_patch_bundles
 from .rules import DependencyRule, PatternRule, RulePack, load_rulepack
 from .store import store
+
+logger = logging.getLogger(__name__)
 
 SEVERITY_RANK = {
     Severity.low: 0,
@@ -1881,11 +1886,97 @@ def _scan_score(summary: ScanSummary) -> int:
     )
 
 
+def _apply_uploaded_yaml(root: Path, request: ScanRequest) -> None:
+    """Persist developer-uploaded YAML into the repo before rules are loaded.
+
+    ``config_yaml`` becomes ``securescope.yml`` (gate + DAST config) and
+    ``rules_yaml`` becomes ``.securescope/rules.yml`` (custom rule pack), so the
+    existing :func:`load_config` / :func:`load_rulepack` loaders pick them up
+    exactly as if they were committed to the repository.
+    """
+    try:
+        if request.config_yaml and request.config_yaml.strip():
+            (root / "securescope.yml").write_text(request.config_yaml, encoding="utf-8")
+        if request.rules_yaml and request.rules_yaml.strip():
+            rules_path = root / ".securescope" / "rules.yml"
+            rules_path.parent.mkdir(parents=True, exist_ok=True)
+            rules_path.write_text(request.rules_yaml, encoding="utf-8")
+    except OSError as exc:  # never fail the scan over an upload write
+        logger.warning("Could not persist uploaded YAML: %s", exc)
+
+
+def _apply_request_dast_overrides(dast: "DastConfig", request: ScanRequest) -> None:
+    """Let a scan request turn on / configure the dynamic sandbox stage."""
+    if not request.sandbox:
+        return
+    dast.enabled = True
+    dast.sandbox = request.sandbox_engine
+    if request.attack_injection:
+        dast.attack_injection = True
+    if request.attacks:
+        dast.attacks = list(request.attacks)
+
+
+# microVM lifecycle phases surfaced in the interactive dashboard view, matched
+# against the controller's audit log so the UI can render a real timeline.
+_DAST_LIFECYCLE_PHASES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("assets", "Resolve microVM assets", ("rootfs", "kernel", "asset", "provision")),
+    ("boot", "Boot Firecracker guest", ("boot", "booting")),
+    ("health", "Await guest application", ("health", "guest application is up", "responded")),
+    ("attack", "Attack injection", ("attack", "probe", "harness")),
+    ("teardown", "Tear down sandbox", ("teardown", "torn down", "tear down")),
+)
+
+
+def _dast_lifecycle(
+    dast: "DastConfig", result, logs: list[str]
+) -> list[DastLifecycleStep]:
+    """Derive an ordered, terminal-status lifecycle from the DAST audit log."""
+    if dast.sandbox != "firecracker":
+        # Docker path is a single build/probe stage.
+        status = "done" if result.scanner_ran else "skipped"
+        detail = "Hardened container scanned with Nuclei." if result.scanner_ran else (
+            "Sandbox stage did not run (see logs)."
+        )
+        return [DastLifecycleStep(key="docker", label="Docker sandbox scan",
+                                  status=status, detail=detail)]
+
+    blob = "\n".join(logs).lower()
+    unavailable = "unavailable" in blob or "no fallback" in blob
+    steps: list[DastLifecycleStep] = []
+    for key, label, needles in _DAST_LIFECYCLE_PHASES:
+        hit = any(n in blob for n in needles)
+        if key == "attack" and result.scanner_ran:
+            status = "done"
+        elif unavailable and key in {"boot", "health", "attack"}:
+            status = "skipped"
+        elif hit:
+            status = "done"
+        else:
+            status = "pending"
+        steps.append(DastLifecycleStep(key=key, label=label, status=status))
+    return steps
+
+
+def _dast_attacks_run(dast: "DastConfig", logs: list[str]) -> list[str]:
+    """Best-effort list of attack ids the harness exercised (from config/log)."""
+    if not dast.attack_injection and dast.sandbox != "firecracker":
+        return []
+    from .config import valid_attack_ids
+
+    valid = valid_attack_ids()
+    if dast.attacks:
+        return [a for a in dast.attacks if a in valid]
+    blob = "\n".join(logs).lower()
+    return [a for a in sorted(valid) if a.replace("_", " ") in blob or a in blob]
+
+
 def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
     created_at = now or datetime.now(timezone.utc)
     timings: list[int] = []
     osv_count = 0
     dast_detail = ""
+    dast_report: DastReport | None = None
     warnings: list[str] = []
     patches = []
     api_profile: ApiProjectProfile | None = None
@@ -1896,6 +1987,7 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
 
         start = time.perf_counter()
         root = _materialize_repository(request.repository, request.branch, workspace)
+        _apply_uploaded_yaml(root, request)
         config = load_config(root)
         offline = (
             request.offline
@@ -1941,25 +2033,54 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
         findings.extend(source_findings)
         timings.append(round((time.perf_counter() - start) * 1000))
 
-        # --- DAST Stage (opt-in via securescope.yml) ---
+        # --- DAST Stage (opt-in via securescope.yml or scan request) ---
+        # A scan request may switch the dynamic stage on and pick the sandbox
+        # engine + attack harness directly from the dashboard, overriding the
+        # repo's securescope.yml.
+        _apply_request_dast_overrides(config.dast, request)
         if config.dast.enabled:
             from .dast import run_dast_scan
 
             start = time.perf_counter()
-            dast_result = run_dast_scan(repo_root=root, config=config.dast, offline=offline)
+            dast_logs: list[str] = []
+            dast_result = run_dast_scan(
+                repo_root=root,
+                config=config.dast,
+                offline=offline,
+                log_sink=dast_logs.append,
+            )
             for f in dast_result.findings:
                 f.source = "dast"
             findings.extend(dast_result.findings)
             warnings.extend(dast_result.warnings)
             dast_count = len(dast_result.findings)
+            engine_label = (
+                "Firecracker microVM"
+                if config.dast.sandbox == "firecracker"
+                else "Nuclei scanner"
+            )
             dast_detail = (
                 f"{dast_count} DAST finding{'s' if dast_count != 1 else ''} "
-                f"from Nuclei scanner"
+                f"from {engine_label}"
             )
             if not dast_result.scanner_ran:
                 dast_detail += " (scanner did not run)"
             elif not dast_result.target_healthy:
                 dast_detail += " (target was unhealthy)"
+            # Prefer the structured logs the controller emitted; fall back to
+            # the sink so the Docker path still surfaces progress.
+            captured_logs = dast_result.logs or dast_logs
+            dast_report = DastReport(
+                engine=config.dast.sandbox,  # type: ignore[arg-type]
+                enabled=True,
+                scanner_ran=dast_result.scanner_ran,
+                target_healthy=dast_result.target_healthy,
+                duration_ms=dast_result.duration_ms,
+                lifecycle=_dast_lifecycle(config.dast, dast_result, captured_logs),
+                logs=captured_logs,
+                attacks_run=_dast_attacks_run(config.dast, captured_logs),
+                finding_count=dast_count,
+            )
             timings.append(round((time.perf_counter() - start) * 1000))
 
         start = time.perf_counter()
@@ -2043,4 +2164,5 @@ def build_scan(request: ScanRequest, now: datetime | None = None) -> Scan:
         stages=stages,
         findings=findings,
         patches=patches,
+        dast=dast_report,
     )

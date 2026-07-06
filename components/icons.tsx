@@ -119,5 +119,3 @@ export function CloseIcon(props: IconProps) {
     </IconBase>
   );
 }
-
-

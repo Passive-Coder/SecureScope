@@ -41,6 +41,21 @@ class ScanRequest(ApiModel):
     offline: bool = False
     validate_patches: bool = False
 
+    # --- Dynamic sandbox (DAST) controls -------------------------------- #
+    # ``sandbox`` toggles the dynamic stage; ``sandbox_engine`` picks how the
+    # target is isolated: a hardened Docker container or a Firecracker microVM.
+    sandbox: bool = False
+    sandbox_engine: Literal["docker", "firecracker"] = "docker"
+    attack_injection: bool = False
+    attacks: list[str] = Field(default_factory=list)
+
+    # --- Developer-uploaded YAML ---------------------------------------- #
+    # Raw contents of an uploaded custom rule pack (``.securescope/rules.yml``)
+    # and/or gate config (``securescope.yml``).  When present they are written
+    # into the materialised repository before rule loading so they take effect.
+    rules_yaml: str | None = Field(default=None, max_length=262_144)
+    config_yaml: str | None = Field(default=None, max_length=262_144)
+
     @field_validator("repository")
     @classmethod
     def repository_must_be_safe(cls, value: str) -> str:
@@ -48,6 +63,15 @@ class ScanRequest(ApiModel):
         if value.startswith("-") or any(char in value for char in "\n\r\t"):
             raise ValueError("repository contains unsupported characters")
         return value
+
+    @field_validator("attacks")
+    @classmethod
+    def drop_unknown_attacks(cls, value: list[str]) -> list[str]:
+        """Keep only recognised attack ids, preserving the caller's order."""
+        from .config import valid_attack_ids
+
+        valid = valid_attack_ids()
+        return [a for a in value if a in valid]
 
 
 class FindingActionRequest(ApiModel):
@@ -149,6 +173,34 @@ class PatchBundle(ApiModel):
     validation: PatchValidation
 
 
+class DastLifecycleStep(ApiModel):
+    key: str
+    label: str
+    status: Literal["done", "active", "skipped", "failed", "pending"]
+    detail: str = ""
+
+
+class DastReport(ApiModel):
+    """Live/replayable record of the dynamic sandbox stage.
+
+    Powers the interactive "sandbox execution" view in the dashboard: the
+    engine used, the microVM lifecycle it reached, and the streamed boot +
+    attack-injection log.
+    """
+
+    engine: Literal["docker", "firecracker"]
+    enabled: bool
+    scanner_ran: bool
+    target_healthy: bool
+    duration_ms: int
+    # Lifecycle stages the sandbox actually reached, in order, each with a
+    # terminal status — drives the animated timeline in the UI.
+    lifecycle: list[DastLifecycleStep] = Field(default_factory=list)
+    logs: list[str] = Field(default_factory=list)
+    attacks_run: list[str] = Field(default_factory=list)
+    finding_count: int = 0
+
+
 class Scan(ApiModel):
     id: str
     repository: str
@@ -167,6 +219,7 @@ class Scan(ApiModel):
     stages: list[ScanStage]
     findings: list[Finding]
     patches: list[PatchBundle] = Field(default_factory=list)
+    dast: DastReport | None = None
 
 
 class FeedbackRecord(ApiModel):

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import hmac
 import io
 import os
@@ -15,10 +14,8 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 try:
     from .models import (
         FeedbackRecord,
-        Finding,
         FindingActionRequest,
         LearningRun,
-        PatchBundle,
         RulePack,
         Scan,
         ScanRequest,
@@ -32,10 +29,8 @@ except ImportError:  # Allows running as `python app/main.py` from backend/.
         sys.path.insert(0, str(backend_root))
     from app.models import (
         FeedbackRecord,
-        Finding,
         FindingActionRequest,
         LearningRun,
-        PatchBundle,
         RulePack,
         Scan,
         ScanRequest,

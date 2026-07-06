@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
+from typing import Callable
 
 from ..config import DastConfig
 from ..models import Finding
@@ -50,6 +51,7 @@ class DastResult:
     scanner_ran: bool
     duration_ms: int
     warnings: list[str]
+    logs: list[str] = dataclass_field(default_factory=list)
 
 
 def run_dast_scan(
@@ -57,12 +59,18 @@ def run_dast_scan(
     repo_root: Path,
     config: DastConfig,
     offline: bool = False,
+    log_sink: "Callable[[str], None] | None" = None,
 ) -> DastResult:
     """Run the full DAST pipeline: build → start → probe → teardown.
 
     Returns a :class:`DastResult` containing the DAST findings and
     metadata.  Failures are captured as warnings rather than exceptions
     so the overall scan can still complete with SAST/SCA results.
+
+    When ``config.sandbox == "firecracker"`` the scan is dispatched to the
+    microVM controller, which boots the repository inside a Firecracker guest
+    and runs the attack-injection harness against it (falling back to this
+    Docker path only when the host cannot run a microVM).
 
     Parameters
     ----------
@@ -72,8 +80,20 @@ def run_dast_scan(
         The parsed :class:`DastConfig` from ``securescope.yml``.
     offline:
         Whether the scan is running in offline mode.
+    log_sink:
+        Optional callback receiving human-readable progress lines as the
+        scan runs (used to stream the live sandbox view to the dashboard).
     """
     import time
+
+    # Dispatch microVM scans to the Firecracker controller.  Imported lazily to
+    # avoid a circular import (microvm_controller imports this module).
+    if config.sandbox == "firecracker":
+        from .microvm_controller import run_microvm_dast_scan
+
+        return run_microvm_dast_scan(
+            repo_root=repo_root, config=config, offline=offline, log_sink=log_sink
+        )
 
     start = time.perf_counter()
     warnings: list[str] = []

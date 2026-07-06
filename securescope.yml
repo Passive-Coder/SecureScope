@@ -35,4 +35,3 @@ dast:
   healthcheck:
     path: /                # endpoint to verify app is up
     expected_status: 200          # expected HTTP status code
-

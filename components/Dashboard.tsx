@@ -12,14 +12,43 @@ import {
   sendFeedback,
 } from "@/lib/api";
 import type {
+  DastReport,
   FeedbackAction,
   Finding,
   PatchBundle,
   RulePackInfo,
+  SandboxEngine,
   Scan,
   ScanStage,
   Severity,
 } from "@/lib/types";
+
+interface ScanFormInput {
+  repository: string;
+  branch: string;
+  failOn: Severity;
+  offline: boolean;
+  validatePatches: boolean;
+  sandbox: boolean;
+  sandboxEngine: SandboxEngine;
+  attackInjection: boolean;
+  attacks: string[];
+  rulesYaml: string | null;
+  configYaml: string | null;
+}
+
+const ATTACK_CATALOG: { id: string; label: string }[] = [
+  { id: "sql_injection", label: "SQL injection" },
+  { id: "command_injection", label: "Command injection" },
+  { id: "path_traversal", label: "Path traversal" },
+  { id: "reflected_xss", label: "Reflected XSS" },
+  { id: "ssrf", label: "SSRF" },
+  { id: "auth_bypass", label: "Auth bypass" },
+  { id: "security_headers", label: "Security headers" },
+  { id: "sensitive_data", label: "Sensitive data" },
+  { id: "payment_idempotency", label: "Payment idempotency" },
+  { id: "dos_flood", label: "DoS flood" },
+];
 import {
   AlertIcon,
   BranchIcon,
@@ -825,6 +854,176 @@ function FindingInspector({
   );
 }
 
+const LIFECYCLE_ICON: Record<string, string> = {
+  done: "✓",
+  active: "●",
+  failed: "✕",
+  skipped: "–",
+  pending: "○",
+};
+
+function SandboxLiveView({ dast }: { dast: DastReport | null }) {
+  // Replay the captured boot + attack log line-by-line so a completed scan
+  // still feels like a live terminal feed.
+  const [revealed, setRevealed] = useState(0);
+  const [live, setLive] = useState(true);
+  const logs = dast?.logs ?? [];
+
+  useEffect(() => {
+    setRevealed(0);
+    setLive(true);
+  }, [dast]);
+
+  useEffect(() => {
+    if (!live || revealed >= logs.length) return;
+    const timer = window.setTimeout(
+      () => setRevealed((n) => Math.min(n + 1, logs.length)),
+      260,
+    );
+    return () => window.clearTimeout(timer);
+  }, [live, revealed, logs.length]);
+
+  if (!dast || !dast.enabled) {
+    return (
+      <div className="sandbox-empty">
+        <div className="sandbox-empty-orb">
+          <ScopeIcon />
+        </div>
+        <strong>No sandbox run for this scan</strong>
+        <p>
+          Start a new scan with <em>Dynamic sandbox (DAST)</em> enabled to boot
+          the target in a Firecracker microVM (or hardened Docker container) and
+          watch the attack harness run against it in real time.
+        </p>
+      </div>
+    );
+  }
+
+  const visibleLogs = live ? logs.slice(0, revealed) : logs;
+  const isFirecracker = dast.engine === "firecracker";
+
+  return (
+    <div className="sandbox-view">
+      <div className="sandbox-summary">
+        <div className={`sandbox-engine-card ${isFirecracker ? "fire" : "docker"}`}>
+          <span className="sandbox-engine-emoji">{isFirecracker ? "🔥" : "🐳"}</span>
+          <div>
+            <span className="sandbox-engine-name">
+              {isFirecracker ? "Firecracker microVM" : "Docker sandbox"}
+            </span>
+            <span className="sandbox-engine-sub">
+              {isFirecracker
+                ? "Hardware-isolated guest, no egress"
+                : "Hardened container, isolated network"}
+            </span>
+          </div>
+        </div>
+        <div className="sandbox-stat">
+          <span className="sandbox-stat-label">Guest health</span>
+          <span className={`sandbox-badge ${dast.targetHealthy ? "ok" : "warn"}`}>
+            {dast.targetHealthy ? "Responsive" : "Unhealthy / skipped"}
+          </span>
+        </div>
+        <div className="sandbox-stat">
+          <span className="sandbox-stat-label">Harness</span>
+          <span className={`sandbox-badge ${dast.scannerRan ? "ok" : "warn"}`}>
+            {dast.scannerRan ? "Ran" : "Did not run"}
+          </span>
+        </div>
+        <div className="sandbox-stat">
+          <span className="sandbox-stat-label">Confirmed vulns</span>
+          <span className="sandbox-count">{dast.findingCount}</span>
+        </div>
+        <div className="sandbox-stat">
+          <span className="sandbox-stat-label">Duration</span>
+          <span className="sandbox-count">{formatDuration(dast.durationMs)}</span>
+        </div>
+      </div>
+
+      <div className="sandbox-grid">
+        <div className="sandbox-lifecycle">
+          <header>
+            <span className="eyebrow">microVM lifecycle</span>
+          </header>
+          <ol>
+            {dast.lifecycle.length === 0 && (
+              <li className="lifecycle-step pending">
+                <span className="lifecycle-dot">○</span>
+                <span className="lifecycle-label">No lifecycle recorded</span>
+              </li>
+            )}
+            {dast.lifecycle.map((step) => (
+              <li key={step.key} className={`lifecycle-step ${step.status}`}>
+                <span className="lifecycle-dot">
+                  {LIFECYCLE_ICON[step.status] ?? "○"}
+                </span>
+                <span className="lifecycle-body">
+                  <span className="lifecycle-label">{step.label}</span>
+                  {step.detail && (
+                    <span className="lifecycle-detail">{step.detail}</span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ol>
+          {dast.attacksRun.length > 0 && (
+            <div className="sandbox-attacks">
+              <span className="eyebrow">Attack vectors exercised</span>
+              <div className="attack-grid readonly">
+                {dast.attacksRun.map((atk) => (
+                  <span key={atk} className="attack-chip on">
+                    {ATTACK_CATALOG.find((a) => a.id === atk)?.label ?? atk}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="sandbox-terminal">
+          <div className="terminal-bar">
+            <span className="terminal-dot red" />
+            <span className="terminal-dot amber" />
+            <span className="terminal-dot green" />
+            <span className="terminal-title">
+              {isFirecracker ? "firecracker://guest" : "docker://sandbox"} — boot + attack log
+            </span>
+            <button
+              type="button"
+              className="terminal-replay"
+              onClick={() => {
+                setRevealed(0);
+                setLive(true);
+              }}
+            >
+              ⟳ Replay
+            </button>
+          </div>
+          <pre className="terminal-body">
+            {visibleLogs.length === 0 ? (
+              <span className="terminal-line muted">
+                No log output was captured for this run.
+              </span>
+            ) : (
+              visibleLogs.map((line, i) => (
+                <span className="terminal-line" key={`${i}-${line.slice(0, 12)}`}>
+                  <span className="terminal-gutter">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+                  {line}
+                </span>
+              ))
+            )}
+            {live && revealed < logs.length && (
+              <span className="terminal-cursor">▋</span>
+            )}
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ScanDialog({
   open,
   onClose,
@@ -835,13 +1034,7 @@ function ScanDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (input: {
-    repository: string;
-    branch: string;
-    failOn: Severity;
-    offline: boolean;
-    validatePatches: boolean;
-  }) => void;
+  onSubmit: (input: ScanFormInput) => void;
   scanning: boolean;
   progress: number;
   error: string;
@@ -853,10 +1046,45 @@ function ScanDialog({
   const [failOn, setFailOn] = useState<Severity>("high");
   const [offline, setOffline] = useState(false);
   const [validatePatches, setValidatePatches] = useState(false);
+  const [sandbox, setSandbox] = useState(false);
+  const [sandboxEngine, setSandboxEngine] =
+    useState<SandboxEngine>("firecracker");
+  const [attackInjection, setAttackInjection] = useState(true);
+  const [attacks, setAttacks] = useState<string[]>([]);
+  const [rulesYaml, setRulesYaml] = useState<string | null>(null);
+  const [rulesName, setRulesName] = useState("");
+  const [configYaml, setConfigYaml] = useState<string | null>(null);
+  const [configName, setConfigName] = useState("");
+
+  async function readFile(
+    file: File | undefined,
+    setText: (v: string | null) => void,
+    setName: (v: string) => void,
+  ) {
+    if (!file) {
+      setText(null);
+      setName("");
+      return;
+    }
+    setName(file.name);
+    setText(await file.text());
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    onSubmit({ repository, branch, failOn, offline, validatePatches });
+    onSubmit({
+      repository,
+      branch,
+      failOn,
+      offline,
+      validatePatches,
+      sandbox,
+      sandboxEngine,
+      attackInjection,
+      attacks,
+      rulesYaml,
+      configYaml,
+    });
   }
 
   if (!open) return null;
@@ -951,6 +1179,104 @@ function ScanDialog({
                 <span>
                   <strong>Validate generated patches</strong>
                   Apply each deterministic patch in an isolated repository copy.
+                </span>
+              </label>
+              <label className="scan-option">
+                <input
+                  type="checkbox"
+                  checked={sandbox}
+                  onChange={(event) => setSandbox(event.target.checked)}
+                />
+                <CheckIcon />
+                <span>
+                  <strong>Dynamic sandbox (DAST)</strong>
+                  Boot the app in an isolated sandbox and attack it live.
+                </span>
+              </label>
+            </div>
+
+            {sandbox && (
+              <div className="sandbox-config">
+                <div className="engine-toggle" role="radiogroup" aria-label="Sandbox engine">
+                  {(["firecracker", "docker"] as SandboxEngine[]).map((engine) => (
+                    <button
+                      type="button"
+                      key={engine}
+                      role="radio"
+                      aria-checked={sandboxEngine === engine}
+                      className={`engine-pill ${sandboxEngine === engine ? "active" : ""}`}
+                      onClick={() => setSandboxEngine(engine)}
+                    >
+                      {engine === "firecracker" ? "🔥 Firecracker microVM" : "🐳 Docker sandbox"}
+                    </button>
+                  ))}
+                </div>
+                <label className="scan-option compact">
+                  <input
+                    type="checkbox"
+                    checked={attackInjection}
+                    onChange={(event) => setAttackInjection(event.target.checked)}
+                  />
+                  <CheckIcon />
+                  <span>
+                    <strong>Attack injection harness</strong>
+                    Run offensive probes (SQLi, XSS, SSRF, DoS…) against the guest.
+                  </span>
+                </label>
+                {attackInjection && (
+                  <div className="attack-grid">
+                    {ATTACK_CATALOG.map((atk) => {
+                      const on = attacks.includes(atk.id);
+                      return (
+                        <button
+                          type="button"
+                          key={atk.id}
+                          className={`attack-chip ${on ? "on" : ""}`}
+                          onClick={() =>
+                            setAttacks((cur) =>
+                              on ? cur.filter((a) => a !== atk.id) : [...cur, atk.id],
+                            )
+                          }
+                        >
+                          {atk.label}
+                        </button>
+                      );
+                    })}
+                    <span className="attack-hint">
+                      {attacks.length === 0
+                        ? "None selected → full default suite runs."
+                        : `${attacks.length} selected`}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="yaml-uploads">
+              <label className="yaml-upload">
+                <span className="yaml-label">Custom rule pack (.yml)</span>
+                <input
+                  type="file"
+                  accept=".yml,.yaml"
+                  onChange={(e) =>
+                    readFile(e.target.files?.[0], setRulesYaml, setRulesName)
+                  }
+                />
+                <span className="yaml-name">
+                  {rulesName || "Adds pattern + dependency rules to this scan"}
+                </span>
+              </label>
+              <label className="yaml-upload">
+                <span className="yaml-label">Gate config (securescope.yml)</span>
+                <input
+                  type="file"
+                  accept=".yml,.yaml"
+                  onChange={(e) =>
+                    readFile(e.target.files?.[0], setConfigYaml, setConfigName)
+                  }
+                />
+                <span className="yaml-name">
+                  {configName || "Overrides fail-on, suppressions and DAST config"}
                 </span>
               </label>
             </div>
@@ -1282,13 +1608,7 @@ export function Dashboard({ onHome }: { onHome: () => void }) {
     setFeedbackMessage("");
   }, [selectedFinding?.id]);
 
-  async function launchScan(input: {
-    repository: string;
-    branch: string;
-    failOn: Severity;
-    offline: boolean;
-    validatePatches: boolean;
-  }) {
+  async function launchScan(input: ScanFormInput) {
     setScanning(true);
     setProgress(0);
     setScanError("");
@@ -1383,7 +1703,7 @@ export function Dashboard({ onHome }: { onHome: () => void }) {
       ? Math.round((displayScan.summary.reachable / openFindings) * 100)
       : 0;
 
-  const tabs = ["Analytics", "Findings", "Pipeline", "Reports", "Rule pack"] as const;
+  const tabs = ["Analytics", "Findings", "Pipeline", "Sandbox", "Reports", "Rule pack"] as const;
 
   return (
     <div className={`app-shell gt ${selectedFinding ? "has-inspector" : ""}`}>
@@ -1481,6 +1801,16 @@ export function Dashboard({ onHome }: { onHome: () => void }) {
                 activeStage={activeStage}
                 onSelect={setActiveStage}
               />
+            </>
+          )}
+
+          {activeNav === "Sandbox" && (
+            <>
+              <section className="workspace-head">
+                <span className="eyebrow">Dynamic analysis</span>
+                <h1>Watch the target boot in an isolated sandbox and get attacked.</h1>
+              </section>
+              <SandboxLiveView dast={displayScan.dast ?? null} />
             </>
           )}
 

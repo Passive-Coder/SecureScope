@@ -67,7 +67,7 @@ def _run(
             stdout_lines = exc.stdout.strip().splitlines()
             tail = stdout_lines[-15:]
             details.append("Stdout (last 15 lines):\n" + "\n".join(tail))
-        
+
         if details:
             err_msg += "\n" + "\n\n".join(details)
         else:
@@ -277,7 +277,7 @@ def run_scanner_container(
         "-v",
         "securescope-nuclei-templates:/root/nuclei-templates",
         # Scanner also sandboxed
-        f"--memory=512m",
+        "--memory=512m",
         "--cpus=1.0",
         "--security-opt=no-new-privileges",
         "--cap-drop=ALL",

@@ -24,9 +24,7 @@ try:
     from .config import load_config
     from .models import ScanRequest, Severity
     from .pipeline import build_scan
-    from .rules import load_core_rulepack
     from .sarif import to_sarif
-    from .store import store
 except ImportError:  # Allow `python backend/app/cli.py` execution.
     backend_root = Path(__file__).resolve().parents[1]
     if str(backend_root) not in sys.path:
@@ -34,9 +32,7 @@ except ImportError:  # Allow `python backend/app/cli.py` execution.
     from app.config import load_config
     from app.models import ScanRequest, Severity
     from app.pipeline import build_scan
-    from app.rules import load_core_rulepack
     from app.sarif import to_sarif
-    from app.store import store
 
 app = typer.Typer(
     name="securescope",

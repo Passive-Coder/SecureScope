@@ -107,6 +107,35 @@ export interface Scan {
   stages: ScanStage[];
   findings: Finding[];
   patches: PatchBundle[];
+  dast?: DastReport | null;
+}
+
+export type SandboxEngine = "docker" | "firecracker";
+
+export type DastLifecycleStatus =
+  | "done"
+  | "active"
+  | "skipped"
+  | "failed"
+  | "pending";
+
+export interface DastLifecycleStep {
+  key: string;
+  label: string;
+  status: DastLifecycleStatus;
+  detail: string;
+}
+
+export interface DastReport {
+  engine: SandboxEngine;
+  enabled: boolean;
+  scannerRan: boolean;
+  targetHealthy: boolean;
+  durationMs: number;
+  lifecycle: DastLifecycleStep[];
+  logs: string[];
+  attacksRun: string[];
+  findingCount: number;
 }
 
 export interface RulePackInfo {

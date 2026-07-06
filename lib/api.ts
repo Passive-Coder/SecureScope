@@ -36,6 +36,12 @@ export async function createScan(input: {
   failOn: Severity;
   offline?: boolean;
   validatePatches?: boolean;
+  sandbox?: boolean;
+  sandboxEngine?: "docker" | "firecracker";
+  attackInjection?: boolean;
+  attacks?: string[];
+  rulesYaml?: string | null;
+  configYaml?: string | null;
 }): Promise<Scan> {
   const response = await fetch(`${API_BASE}/v1/scans`, {
     method: "POST",
@@ -46,8 +52,14 @@ export async function createScan(input: {
       fail_on: input.failOn,
       offline: input.offline ?? false,
       validate_patches: input.validatePatches ?? false,
+      sandbox: input.sandbox ?? false,
+      sandbox_engine: input.sandboxEngine ?? "docker",
+      attack_injection: input.attackInjection ?? false,
+      attacks: input.attacks ?? [],
+      rules_yaml: input.rulesYaml ?? null,
+      config_yaml: input.configYaml ?? null,
     }),
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(300_000),
   });
   if (!response.ok) {
     throw new Error(await readError(response, "Scan could not be started."));

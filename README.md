@@ -70,7 +70,7 @@ Exit codes: `0` gate passed, `1` gate failed, `2` scan error.
 
 ## Use as a GitHub Action
 
-SecureScope can be integrated into your GitHub Actions CI/CD pipeline to scan every Pull Request automatically. 
+SecureScope can be integrated into your GitHub Actions CI/CD pipeline to scan every Pull Request automatically.
 
 ### 1. Create Workflow File
 
